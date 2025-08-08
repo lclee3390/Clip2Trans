@@ -3,11 +3,11 @@ from pathlib import Path
 
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QPushButton, QVBoxLayout,
-    QLabel, QTextEdit, QSplitter, QComboBox  
+    QLabel, QTextEdit, QSplitter, QComboBox, QCheckBox
 )
 from PyQt5.QtCore import Qt, QRect
 # from PyQt5.QtGui import QPixmap
-from PyQt5.QtGui import QFont,QPainter, QPen, QColor
+from PyQt5.QtGui import QFont,QPainter, QPen, QColor, QPalette
 
 from PIL import Image
 import pytesseract
@@ -68,6 +68,9 @@ class MainWindow(QWidget):
         self.setWindowTitle("OCR + Google 翻譯示範")
         self.resize(960, 700)
 
+        
+        QApplication.setStyle("Fusion") 
+
         # ---- 子選取框 ----
         self.selector = TransparentSelector()
         self.selector.show()
@@ -92,6 +95,11 @@ class MainWindow(QWidget):
         self.cbo_engine.addItem("Google (deep_translator)")
         self.cbo_engine.addItem("Gemini 1.5 Flash")
 
+        self.chk_dark = QCheckBox("深色模式")           # >>> NEW
+        self.chk_dark.stateChanged.connect(            # >>> NEW
+            lambda _: self.apply_theme("dark" if self.chk_dark.isChecked() else "light")
+        )
+
         # 翻譯 button
         self.btn_retranslate = QPushButton("重新翻譯")
         self.btn_retranslate.clicked.connect(self.retranslate)
@@ -109,6 +117,7 @@ class MainWindow(QWidget):
         layout.addWidget(self.preview, stretch=0)
         layout.addWidget(QLabel("翻譯引擎："))
         layout.addWidget(self.cbo_engine)
+        layout.addWidget(self.chk_dark)
         layout.addWidget(self.btn_retranslate)
         layout.addWidget(splitter, stretch=1)
 
@@ -127,7 +136,8 @@ class MainWindow(QWidget):
         self.lbl_loading.setStyleSheet("color: red; font-size: 18px;")
         self.lbl_loading.hide()  # 預設不顯示
         layout.addWidget(self.lbl_loading) 
-
+        
+        self.apply_theme("light")
         
         self.gemini_translator = None
         try:
@@ -198,7 +208,7 @@ class MainWindow(QWidget):
     #         return self.translator.translate(text)  # deep_translator 直接回傳 str
     #     except Exception as e:
     #         return f"[翻譯失敗] {e}"
-    
+
     def do_translate(self, text: str) -> str:
         if not text.strip():
             return ""
@@ -229,7 +239,47 @@ class MainWindow(QWidget):
         finally:
             self.lbl_loading.hide()
 
+    def apply_theme(self, mode: str):
+        app = QApplication.instance()
 
+        if mode == "dark":
+            pal = QPalette()
+
+            # 背景/基底
+            pal.setColor(QPalette.Window,            QColor("#121212"))
+            pal.setColor(QPalette.Base,              QColor("#1e1e1e"))
+            pal.setColor(QPalette.AlternateBase,     QColor("#252525"))
+
+            # 文字
+            pal.setColor(QPalette.WindowText,        QColor("#e0e0e0"))
+            pal.setColor(QPalette.Text,              QColor("#e0e0e0"))
+            pal.setColor(QPalette.PlaceholderText,   QColor("#9a9a9a"))
+            pal.setColor(QPalette.ButtonText,        QColor("#e0e0e0"))
+            pal.setColor(QPalette.BrightText,        QColor("#ff4444"))
+
+            # 元件
+            pal.setColor(QPalette.Button,            QColor("#1f1f1f"))
+            pal.setColor(QPalette.Highlight,         QColor("#3d6cb7"))
+            pal.setColor(QPalette.HighlightedText,   QColor("#ffffff"))
+            pal.setColor(QPalette.Link,              QColor("#64b5f6"))
+            pal.setColor(QPalette.ToolTipBase,       QColor("#353535"))
+            pal.setColor(QPalette.ToolTipText,       QColor("#e0e0e0"))
+
+            app.setPalette(pal)
+
+            # 少量補充樣式（讓分隔條/文字區更易讀）
+            app.setStyleSheet("""
+                QToolTip { color: #e0e0e0; background-color: #353535; border: 1px solid #5a5a5a; }
+                QLabel, QCheckBox { color: #e0e0e0; }
+                QTextEdit { background-color: #1e1e1e; color: #e0e0e0; selection-background-color: #3d6cb7; }
+                QPushButton { background-color: #2a2a2a; }
+                QPushButton:disabled { color: #777777; }
+                QSplitter::handle { background: #3a3a3a; }
+            """)
+        else:
+            # 還原成系統/樣式預設
+            app.setPalette(app.style().standardPalette())
+            app.setStyleSheet("")
 # --- 2) Gemini 翻譯小包裝類別 ---
 class GeminiTranslator:  
     def __init__(self, api_key: str = None, model: str = "gemini-1.5-flash"):
