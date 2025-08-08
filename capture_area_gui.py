@@ -3,7 +3,7 @@ from pathlib import Path
 
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QPushButton, QVBoxLayout,
-    QLabel, QTextEdit, QSplitter, QComboBox, QCheckBox
+    QLabel, QTextEdit, QSplitter, QComboBox, QCheckBox, QHBoxLayout, QFrame
 )
 from PyQt5.QtCore import Qt, QRect
 from PyQt5.QtGui import QPixmap
@@ -63,123 +63,138 @@ class TransparentSelector(QWidget):
 # ------------------ 主視窗 A ------------------
 class MainWindow(QWidget):
     def __init__(self, preprocess_fn, ocr_fn):
-
         super().__init__()
         self.setWindowTitle("OCR + Google 翻譯示範")
-        self.resize(960, 700)
+        self.resize(1100, 720)
+        QApplication.setStyle("Fusion")
 
-        
-        QApplication.setStyle("Fusion") 
-
-        # 全域快捷鍵： 截圖+OCR+翻譯
+        # ---- 熱鍵 ----
         hotkey_cut = 'alt+/'
-        keyboard.add_hotkey(
-            hotkey_cut,
-            lambda: QTimer.singleShot(0, self.capture_and_translate)  # 切回 GUI 執行緒
-        )  
+        keyboard.add_hotkey(hotkey_cut, lambda: QTimer.singleShot(0, self.capture_and_translate))
         print(f"[Hotkey] 按 {hotkey_cut} 來截圖+OCR+翻譯")
 
         # ---- 子選取框 ----
         self.selector = TransparentSelector()
         self.selector.show()
 
-        # ---- UI 元件 ----
-        self.btn = QPushButton("截圖透明視窗範圍")
+        # ---- 控制列(上方Bar) ----
+        self.btn = QPushButton("擷取選區並翻譯")
         self.btn.clicked.connect(self.capture_and_translate)
 
-        self.preview = QLabel("(擷取結果縮圖)")       # 簡易預覽
-        self.preview.setAlignment(Qt.AlignCenter)
-        # >>> NEW: 預覽開關（預設關閉）
-        self.chk_preview = QCheckBox("顯示截圖預覽")
-        self.chk_preview.setChecked(False)
-        self.preview.setVisible(False)  # 預設不顯示
-        self.chk_preview.toggled.connect(self.preview.setVisible)  # 勾選=>顯示
-
-
-        self.txt_ocr  = QTextEdit(); 
-        # self.txt_ocr.setReadOnly(True)
-        self.txt_ocr.setFont(QFont("Arial", 16))  # 設定字型與大小
-
-        self.txt_trans= QTextEdit(); 
-        # self.txt_trans.setReadOnly(True)
-        self.txt_trans.setFont(QFont("Arial", 16))  # 設定字型與大小
-
-        
         self.cbo_engine = QComboBox()
-        self.cbo_engine.addItem("Gemini 1.5 Flash")
+        self.cbo_engine.addItem("Gemini")
         self.cbo_engine.addItem("Google (deep_translator)")
-        
 
-        self.chk_dark = QCheckBox("深色模式")           
-        self.chk_dark.stateChanged.connect(            
+        self.chk_dark = QCheckBox("深色模式")
+        self.chk_dark.stateChanged.connect(
             lambda _: self.apply_theme("dark" if self.chk_dark.isChecked() else "light")
         )
 
-        # 翻譯 button
+        self.chk_dark.setChecked(True)  # 預設深色模式
+
         self.btn_retranslate = QPushButton("重新翻譯")
         self.btn_retranslate.clicked.connect(self.retranslate)
 
-        # splitter 讓上下兩個文字框可拖曳調整比例
-        splitter = QSplitter(Qt.Vertical)
-        splitter.addWidget(self.txt_ocr)
-        splitter.addWidget(self.txt_trans)
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 1)
+        top_bar = QHBoxLayout()
+        top_bar.setContentsMargins(4, 4, 4, 4)
+        top_bar.setSpacing(8)
+        top_bar.addWidget(self.btn)
+        top_bar.addStretch(1)
+        top_bar.addWidget(QLabel("翻譯引擎："))
+        top_bar.addWidget(self.cbo_engine)
+        top_bar.addSpacing(8)
+        top_bar.addWidget(self.chk_dark)
+        top_bar.addSpacing(8)
+        top_bar.addWidget(self.btn_retranslate)
 
-        # 排版
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.btn)
-        layout.addWidget(self.chk_preview)      # >>> NEW
-        layout.addWidget(self.preview, stretch=0)
-        layout.addWidget(QLabel("翻譯引擎："))
-        layout.addWidget(self.cbo_engine)
-        layout.addWidget(self.chk_dark)
-        layout.addWidget(self.btn_retranslate)
-        layout.addWidget(splitter, stretch=1)
+        # ---- 左側：控制＋預覽 ----
+        self.chk_preview = QCheckBox("顯示截圖預覽")
+        self.chk_preview.setChecked(False)
 
-        # Google 翻譯器實例（可重複用）
-        self.translator = GoogleTranslator(source="auto", target="zh-TW")
+        self.preview = QLabel("(擷取結果縮圖)")
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setMinimumHeight(220)
+        self.preview.setVisible(False)  # 由勾選框控制顯示
+        self.chk_preview.toggled.connect(self.preview.setVisible)
 
+        # 卡片框
+        self.preview_card = QFrame()
+        self.preview_card.setObjectName("previewCard")
+        pv_lay = QVBoxLayout(self.preview_card)
+        pv_lay.setContentsMargins(12, 12, 12, 12)
+        pv_lay.addWidget(self.preview)
 
-        self.preprocess_fn = preprocess_fn   
-        self.ocr_fn       = ocr_fn           
+        # 左欄布局
+        left = QWidget()
+        left_lay = QVBoxLayout(left)
+        left_lay.setContentsMargins(8, 8, 8, 8)
+        left_lay.setSpacing(10)
+        left_lay.addWidget(self.chk_preview)
+        left_lay.addWidget(self.preview_card)
+        left_lay.addStretch(1)
 
-        # loading
+        # ---- 右側：OCR / 翻譯（垂直分割）----
+        self.txt_ocr = QTextEdit()
+        self.txt_ocr.setFont(QFont("Arial", 16))
+        self.txt_ocr.setPlaceholderText("這裡會顯示 OCR 結果...")
+
+        self.txt_trans = QTextEdit()
+        self.txt_trans.setFont(QFont("Arial", 16))
+        self.txt_trans.setPlaceholderText("這裡會顯示翻譯結果...")
+
+        right_split = QSplitter(Qt.Vertical)
+        right_split.addWidget(self.txt_ocr)
+        right_split.addWidget(self.txt_trans)
+        right_split.setStretchFactor(0, 1)
+        right_split.setStretchFactor(1, 1)
+
+        # ---- 外層：左右分割 ----
+        outer_split = QSplitter(Qt.Horizontal)
+        outer_split.addWidget(left)
+        outer_split.addWidget(right_split)
+        outer_split.setStretchFactor(0, 0)
+        outer_split.setStretchFactor(1, 1)
+        left.setMinimumWidth(260)  # 左欄固定比較窄
+
+        # ---- Loading 標示 ----
         self.lbl_loading = QLabel("處理中，請稍候...")
         self.lbl_loading.setAlignment(Qt.AlignCenter)
-        self.lbl_loading.setStyleSheet("color: red; font-size: 18px;")
-        self.lbl_loading.hide()  # 預設不顯示
-        layout.addWidget(self.lbl_loading) 
-        
-        self.apply_theme("dark")
-        
+        self.lbl_loading.setStyleSheet("color: red; font-size: 16px;")
+        self.lbl_loading.hide()
+
+        # ---- 版面總佈局 ----
+        root = QVBoxLayout(self)
+        root.setContentsMargins(8, 8, 8, 8)
+        root.setSpacing(6)
+        root.addLayout(top_bar)
+        root.addWidget(outer_split, stretch=1)
+        root.addWidget(self.lbl_loading)
+
+        # ---- 翻譯器實例／函式注入 ----
+        self.translator = GoogleTranslator(source="auto", target="zh-TW")
+        self.preprocess_fn = preprocess_fn
+        self.ocr_fn = ocr_fn
+
+        # ---- 主題＋Gemini ----
+        # self.apply_theme("dark")
         self.gemini_translator = None
         try:
             self.gemini_translator = GeminiTranslator()
         except Exception as e:
-            # 沒設 key 或沒裝套件都先忽略，等選到 Gemini 時再報錯
             print(f"[Gemini 初始化略過] {e}")
-
-
 
     # -------- 核心流程：截圖 → OCR → 翻譯 --------
     def capture_and_translate(self):
-        
         self.lbl_loading.show()
-        QApplication.processEvents()  # 讓 UI 立即更新
-        
+        QApplication.processEvents()
         try:
             geom = self.selector.geometry()
             screen = QApplication.primaryScreen()
 
-            # 暫時隱藏選取框，避免截到紅框
+            # 避免截到紅框
             self.selector.hide(); QApplication.processEvents()
-
-            pix = screen.grabWindow(
-                0, geom.x(), geom.y(), geom.width(), geom.height()
-            )
-
-            self.selector.show()   # 截完馬上顯示回來
+            pix = screen.grabWindow(0, geom.x(), geom.y(), geom.width(), geom.height())
+            self.selector.show()
 
             # 存檔
             out_dir = Path.cwd() / "captures"; out_dir.mkdir(exist_ok=True)
@@ -187,65 +202,51 @@ class MainWindow(QWidget):
             pix.save(str(filename))
             print(f"Saved → {filename}")
 
-            # 預覽縮圖
-            thumb = pix.scaled(420, 280, Qt.KeepAspectRatio,
-                            Qt.SmoothTransformation)
+            # 縮圖（無論是否顯示，都先更新資料）
+            thumb = pix.scaled(520, 320, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             self.preview.setPixmap(thumb)
+            self.preview.setVisible(self.chk_preview.isChecked())
 
-            # --- OCR ---
+            # OCR
             ocr_text = self.do_ocr(filename)
             self.txt_ocr.setPlainText(ocr_text)
 
-            # --- Google 翻譯 ---
-            trans_text = self.do_translate(ocr_text)  # 目標：繁中
+            # 翻譯
+            trans_text = self.do_translate(ocr_text)
             self.txt_trans.setPlainText(trans_text)
-                
         finally:
             self.lbl_loading.hide()
 
-    # ----------- OCR 工具函式（改用注入的函式）-----------
+    # ----------- OCR 工具函式 -----------
     def do_ocr(self, img_path: Path) -> str:
         try:
-            # 1. 預處理（回傳黑字白底的 ndarray）
             processed = self.preprocess_fn(str(img_path))
-            # 2. OCR
             text = self.ocr_fn(processed)
             return text.strip()
         except Exception as e:
             return f"[OCR 錯誤] {e}"
 
-    # ----------- 翻譯工具函式（修掉 .text 屬性錯誤）-----------
-    # def do_translate(self, text: str) -> str:
-    #     if not text.strip():
-    #         return ""
-    #     try:
-    #         return self.translator.translate(text)  # deep_translator 直接回傳 str
-    #     except Exception as e:
-    #         return f"[翻譯失敗] {e}"
-
+    # ----------- 翻譯工具函式 -----------
     def do_translate(self, text: str) -> str:
         if not text.strip():
             return ""
         try:
-            engine = self.cbo_engine.currentText()  
-            if engine.startswith("Gemini"):         
+            engine = self.cbo_engine.currentText()
+            if engine.startswith("Gemini"):
                 if not self.gemini_translator:
-                    # 再試一次（使用者可能這時才設好環境變數）
                     try:
                         self.gemini_translator = GeminiTranslator()
                     except Exception as e:
                         return f"[翻譯失敗] {e}"
                 return self.gemini_translator.translate(text, target="zh-TW")
             else:
-                # 走原本 deep_translator
                 return self.translator.translate(text)
         except Exception as e:
             return f"[翻譯失敗] {e}"
-        
+
     def retranslate(self):
         self.lbl_loading.show()
-        QApplication.processEvents()  # 更新 UI
-
+        QApplication.processEvents()
         try:
             ocr_text = self.txt_ocr.toPlainText()
             trans_text = self.do_translate(ocr_text)
@@ -255,33 +256,23 @@ class MainWindow(QWidget):
 
     def apply_theme(self, mode: str):
         app = QApplication.instance()
-
         if mode == "dark":
             pal = QPalette()
-
-            # 背景/基底
             pal.setColor(QPalette.Window,            QColor("#121212"))
             pal.setColor(QPalette.Base,              QColor("#1e1e1e"))
             pal.setColor(QPalette.AlternateBase,     QColor("#252525"))
-
-            # 文字
             pal.setColor(QPalette.WindowText,        QColor("#e0e0e0"))
             pal.setColor(QPalette.Text,              QColor("#e0e0e0"))
             pal.setColor(QPalette.PlaceholderText,   QColor("#9a9a9a"))
             pal.setColor(QPalette.ButtonText,        QColor("#e0e0e0"))
             pal.setColor(QPalette.BrightText,        QColor("#ff4444"))
-
-            # 元件
             pal.setColor(QPalette.Button,            QColor("#1f1f1f"))
             pal.setColor(QPalette.Highlight,         QColor("#3d6cb7"))
             pal.setColor(QPalette.HighlightedText,   QColor("#ffffff"))
             pal.setColor(QPalette.Link,              QColor("#64b5f6"))
             pal.setColor(QPalette.ToolTipBase,       QColor("#353535"))
             pal.setColor(QPalette.ToolTipText,       QColor("#e0e0e0"))
-
             app.setPalette(pal)
-
-            # 少量補充樣式（讓分隔條/文字區更易讀）
             app.setStyleSheet("""
                 QToolTip { color: #e0e0e0; background-color: #353535; border: 1px solid #5a5a5a; }
                 QLabel, QCheckBox { color: #e0e0e0; }
@@ -289,38 +280,26 @@ class MainWindow(QWidget):
                 QPushButton { background-color: #2a2a2a; }
                 QPushButton:disabled { color: #777777; }
                 QSplitter::handle { background: #3a3a3a; }
+                QFrame#previewCard {
+                    background: #1a1a1a;
+                    border: 1px solid #3a3a3a;
+                    border-radius: 12px;
+                }
             """)
         else:
-            # 還原成系統/樣式預設
             app.setPalette(app.style().standardPalette())
             app.setStyleSheet("")
 
     def closeEvent(self, event):
-        # 清理全域熱鍵
         try:
-            keyboard.unhook_all_hotkeys()     
+            keyboard.unhook_all_hotkeys()
         except Exception:
             pass
         return super().closeEvent(event)
-        
-    def capture_and_translate(self):
-            self.lbl_loading.show()
-            QApplication.processEvents()
-            try:
-                # ... 你的擷取流程 ...
-                thumb = pix.scaled(420, 280, Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
-                # 一律更新縮圖，但是否顯示由勾選框決定
-                self.preview.setPixmap(thumb)
-                self.preview.setVisible(self.chk_preview.isChecked())  # >>> NEW
 
-                # OCR + 翻譯 ...
-            finally:
-                self.lbl_loading.hide()
-
-# --- 2) Gemini 翻譯小包裝類別 ---
 class GeminiTranslator:  
-    def __init__(self, api_key: str = None, model: str = "gemini-1.5-flash"):
+    def __init__(self, api_key: str = None, model: str = "gemini-2.0-flash-lite"):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
         if not self.api_key:
             raise RuntimeError("GEMINI_API_KEY 未設定")
