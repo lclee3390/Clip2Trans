@@ -6,14 +6,15 @@ from PyQt5.QtWidgets import (
     QLabel, QTextEdit, QSplitter, QComboBox, QCheckBox
 )
 from PyQt5.QtCore import Qt, QRect
-# from PyQt5.QtGui import QPixmap
+from PyQt5.QtGui import QPixmap
 from PyQt5.QtGui import QFont,QPainter, QPen, QColor, QPalette
 
 from PIL import Image
 import pytesseract
 # from googletrans import Translator
 from deep_translator import GoogleTranslator
-
+import keyboard                               
+from PyQt5.QtCore import QTimer 
 try:
     import google.generativeai as genai  
     _GEMINI_SDK_OK = True
@@ -61,7 +62,6 @@ class TransparentSelector(QWidget):
 
 # ------------------ 主視窗 A ------------------
 class MainWindow(QWidget):
-    # def __init__(self):
     def __init__(self, preprocess_fn, ocr_fn):
 
         super().__init__()
@@ -70,6 +70,14 @@ class MainWindow(QWidget):
 
         
         QApplication.setStyle("Fusion") 
+
+        # 全域快捷鍵： 截圖+OCR+翻譯
+        hotkey_cut = 'alt+/'
+        keyboard.add_hotkey(
+            hotkey_cut,
+            lambda: QTimer.singleShot(0, self.capture_and_translate)  # 切回 GUI 執行緒
+        )  
+        print(f"[Hotkey] 按 {hotkey_cut} 來截圖+OCR+翻譯")
 
         # ---- 子選取框 ----
         self.selector = TransparentSelector()
@@ -81,6 +89,12 @@ class MainWindow(QWidget):
 
         self.preview = QLabel("(擷取結果縮圖)")       # 簡易預覽
         self.preview.setAlignment(Qt.AlignCenter)
+        # >>> NEW: 預覽開關（預設關閉）
+        self.chk_preview = QCheckBox("顯示截圖預覽")
+        self.chk_preview.setChecked(False)
+        self.preview.setVisible(False)  # 預設不顯示
+        self.chk_preview.toggled.connect(self.preview.setVisible)  # 勾選=>顯示
+
 
         self.txt_ocr  = QTextEdit(); 
         # self.txt_ocr.setReadOnly(True)
@@ -92,11 +106,12 @@ class MainWindow(QWidget):
 
         
         self.cbo_engine = QComboBox()
-        self.cbo_engine.addItem("Google (deep_translator)")
         self.cbo_engine.addItem("Gemini 1.5 Flash")
+        self.cbo_engine.addItem("Google (deep_translator)")
+        
 
-        self.chk_dark = QCheckBox("深色模式")           # >>> NEW
-        self.chk_dark.stateChanged.connect(            # >>> NEW
+        self.chk_dark = QCheckBox("深色模式")           
+        self.chk_dark.stateChanged.connect(            
             lambda _: self.apply_theme("dark" if self.chk_dark.isChecked() else "light")
         )
 
@@ -114,6 +129,7 @@ class MainWindow(QWidget):
         # 排版
         layout = QVBoxLayout(self)
         layout.addWidget(self.btn)
+        layout.addWidget(self.chk_preview)      # >>> NEW
         layout.addWidget(self.preview, stretch=0)
         layout.addWidget(QLabel("翻譯引擎："))
         layout.addWidget(self.cbo_engine)
@@ -122,8 +138,6 @@ class MainWindow(QWidget):
         layout.addWidget(splitter, stretch=1)
 
         # Google 翻譯器實例（可重複用）
-        # self.translator = GoogleTranslator()
-        # self.translator = GoogleTranslator(source="auto", target="zh-tw")
         self.translator = GoogleTranslator(source="auto", target="zh-TW")
 
 
@@ -137,7 +151,7 @@ class MainWindow(QWidget):
         self.lbl_loading.hide()  # 預設不顯示
         layout.addWidget(self.lbl_loading) 
         
-        self.apply_theme("light")
+        self.apply_theme("dark")
         
         self.gemini_translator = None
         try:
@@ -280,6 +294,30 @@ class MainWindow(QWidget):
             # 還原成系統/樣式預設
             app.setPalette(app.style().standardPalette())
             app.setStyleSheet("")
+
+    def closeEvent(self, event):
+        # 清理全域熱鍵
+        try:
+            keyboard.unhook_all_hotkeys()     
+        except Exception:
+            pass
+        return super().closeEvent(event)
+        
+    def capture_and_translate(self):
+            self.lbl_loading.show()
+            QApplication.processEvents()
+            try:
+                # ... 你的擷取流程 ...
+                thumb = pix.scaled(420, 280, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+
+                # 一律更新縮圖，但是否顯示由勾選框決定
+                self.preview.setPixmap(thumb)
+                self.preview.setVisible(self.chk_preview.isChecked())  # >>> NEW
+
+                # OCR + 翻譯 ...
+            finally:
+                self.lbl_loading.hide()
+
 # --- 2) Gemini 翻譯小包裝類別 ---
 class GeminiTranslator:  
     def __init__(self, api_key: str = None, model: str = "gemini-1.5-flash"):
