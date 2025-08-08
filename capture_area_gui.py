@@ -3,7 +3,7 @@ from pathlib import Path
 
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QPushButton, QVBoxLayout,
-    QLabel, QTextEdit, QSplitter
+    QLabel, QTextEdit, QSplitter, QComboBox  
 )
 from PyQt5.QtCore import Qt, QRect
 # from PyQt5.QtGui import QPixmap
@@ -14,7 +14,11 @@ import pytesseract
 # from googletrans import Translator
 from deep_translator import GoogleTranslator
 
-
+try:
+    import google.generativeai as genai  
+    _GEMINI_SDK_OK = True
+except Exception:
+    _GEMINI_SDK_OK = False
 # ------------------ 半透明選取框 ------------------
 
 class TransparentSelector(QWidget):
@@ -84,6 +88,10 @@ class MainWindow(QWidget):
         self.txt_trans.setFont(QFont("Arial", 16))  # 設定字型與大小
 
         
+        self.cbo_engine = QComboBox()
+        self.cbo_engine.addItem("Google (deep_translator)")
+        self.cbo_engine.addItem("Gemini 1.5 Flash")
+
         # 翻譯 button
         self.btn_retranslate = QPushButton("重新翻譯")
         self.btn_retranslate.clicked.connect(self.retranslate)
@@ -99,6 +107,8 @@ class MainWindow(QWidget):
         layout = QVBoxLayout(self)
         layout.addWidget(self.btn)
         layout.addWidget(self.preview, stretch=0)
+        layout.addWidget(QLabel("翻譯引擎："))
+        layout.addWidget(self.cbo_engine)
         layout.addWidget(self.btn_retranslate)
         layout.addWidget(splitter, stretch=1)
 
@@ -116,7 +126,15 @@ class MainWindow(QWidget):
         self.lbl_loading.setAlignment(Qt.AlignCenter)
         self.lbl_loading.setStyleSheet("color: red; font-size: 18px;")
         self.lbl_loading.hide()  # 預設不顯示
-        layout.addWidget(self.lbl_loading)  # 放在 preview 下方或最下方
+        layout.addWidget(self.lbl_loading) 
+
+        
+        self.gemini_translator = None
+        try:
+            self.gemini_translator = GeminiTranslator()
+        except Exception as e:
+            # 沒設 key 或沒裝套件都先忽略，等選到 Gemini 時再報錯
+            print(f"[Gemini 初始化略過] {e}")
 
 
 
@@ -161,30 +179,6 @@ class MainWindow(QWidget):
         finally:
             self.lbl_loading.hide()
 
-    # ------ OCR 工具函式 ------
-    def do_ocr(self, img_path: Path, lang: str = "eng") -> str:
-        """使用 Tesseract 擷取文字"""
-        try:
-            text = pytesseract.image_to_string(
-                Image.open(img_path), lang=lang
-            )
-            return text.strip()
-        except Exception as e:
-            return f"[OCR 錯誤] {e}"
-
-    # ------ 翻譯工具函式 ------
-    def do_translate(self, text: str, dest: str = "zh-TW") -> str:
-        """呼叫 Google 翻譯 API（非官方 googletrans）"""
-        if not text.strip():
-            return ""
-        try:
-            # res = self.translator.translate(text, dest=dest)
-            # res = GoogleTranslator(source='auto', target=dest).translate(text)
-            res = self.translator.translate(text)
-
-            return res.text
-        except Exception as e:
-            return f"[翻譯失敗] {e}"
     # ----------- OCR 工具函式（改用注入的函式）-----------
     def do_ocr(self, img_path: Path) -> str:
         try:
@@ -197,11 +191,30 @@ class MainWindow(QWidget):
             return f"[OCR 錯誤] {e}"
 
     # ----------- 翻譯工具函式（修掉 .text 屬性錯誤）-----------
+    # def do_translate(self, text: str) -> str:
+    #     if not text.strip():
+    #         return ""
+    #     try:
+    #         return self.translator.translate(text)  # deep_translator 直接回傳 str
+    #     except Exception as e:
+    #         return f"[翻譯失敗] {e}"
+    
     def do_translate(self, text: str) -> str:
         if not text.strip():
             return ""
         try:
-            return self.translator.translate(text)  # deep_translator 直接回傳 str
+            engine = self.cbo_engine.currentText()  
+            if engine.startswith("Gemini"):         
+                if not self.gemini_translator:
+                    # 再試一次（使用者可能這時才設好環境變數）
+                    try:
+                        self.gemini_translator = GeminiTranslator()
+                    except Exception as e:
+                        return f"[翻譯失敗] {e}"
+                return self.gemini_translator.translate(text, target="zh-TW")
+            else:
+                # 走原本 deep_translator
+                return self.translator.translate(text)
         except Exception as e:
             return f"[翻譯失敗] {e}"
         
@@ -215,3 +228,27 @@ class MainWindow(QWidget):
             self.txt_trans.setPlainText(trans_text)
         finally:
             self.lbl_loading.hide()
+
+
+# --- 2) Gemini 翻譯小包裝類別 ---
+class GeminiTranslator:  
+    def __init__(self, api_key: str = None, model: str = "gemini-1.5-flash"):
+        self.api_key = api_key or os.getenv("GEMINI_API_KEY")
+        if not self.api_key:
+            raise RuntimeError("GEMINI_API_KEY 未設定")
+        if not _GEMINI_SDK_OK:
+            raise RuntimeError("未安裝 google-generativeai 套件")
+        genai.configure(api_key=self.api_key)
+        self.model = genai.GenerativeModel(model)
+
+    def translate(self, text: str, target: str = "zh-TW") -> str:
+        if not text.strip():
+            return ""
+        prompt = (
+            f"Translate the following text into {target}.\n"
+            f"- Preserve line breaks, formatting, punctuation, and code blocks.\n"
+            f"- Output only the translation, no explanations.\n\n"
+            f"-----\n{text}\n-----"
+        )
+        resp = self.model.generate_content(prompt)
+        return (resp.text or "").strip()

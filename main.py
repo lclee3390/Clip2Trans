@@ -59,6 +59,61 @@ def preprocess(img_path: str,
 
     return processed
 
+def preprocess2(
+    img_path: str,
+    sat_max_white: int = 70,      # 白字容許最大飽和度
+    val_min_white: int = 160,     # 白字最低亮度
+    blue_h_low: int = 100,        # 藍字 H 下界 (0–179)
+    blue_h_high: int = 130,       # 藍字 H 上界
+    blue_s_min: int = 60,         # 藍字最低飽和度
+    blue_v_min: int = 120,        # 藍字最低亮度
+    min_area: int = 30,
+    debug: bool = False
+) -> np.ndarray:
+    img = cv2.imread(img_path)
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+
+    # ---- 1) 白色字幕遮罩 --------------------------------------------------
+    lower_white = np.array([0, 0, val_min_white])
+    upper_white = np.array([180, sat_max_white, 255])
+    mask_white = cv2.inRange(hsv, lower_white, upper_white)
+
+    # ---- 2) 藍色高亮遮罩 --------------------------------------------------
+    lower_blue = np.array([90,  30,  90])   # H ↓ 10、S ↓ 30、V ↓ 30
+    upper_blue = np.array([140, 255, 255])  # H ↑ 10
+    mask_blue  = cv2.inRange(hsv, lower_blue, upper_blue)
+
+    # ---- 3) 兩遮罩 OR 合併 -------------------------------------------------
+    mask = cv2.bitwise_or(mask_white, mask_blue)
+
+    # ---- 4) 形態學閉運算：補筆畫破洞 -------------------------------------
+    kernel = np.ones((3, 3), np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
+
+    # ---- 5) 去除超小雜點 ---------------------------------------------------
+    num, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    for i in range(1, num):
+        if stats[i, cv2.CC_STAT_AREA] < min_area:
+            mask[labels == i] = 0
+
+    
+
+    # ---- 6) 翻色：黑字白底 --------------------------------------------------
+    processed = cv2.bitwise_not(mask)
+
+    # ---- 7) (可選) 放大 -----------------------------------------------------
+    h, w = processed.shape
+    if max(h, w) < 1500:
+        processed = cv2.resize(processed, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+
+    if debug:
+        plt.figure(figsize=(10, 6))
+        plt.imshow(processed, cmap='gray')
+        plt.title('Mask after dual-channel filtering')
+        plt.axis('off')
+        plt.show()
+
+    return processed
 
 # ----------- OCR --------------------------------------------------------
 def ocr_image(img: np.ndarray,
@@ -98,10 +153,10 @@ def merge_lines(text: str) -> str:
 
 
 # if __name__ == "__main__":
-#     # proc = preprocess("test.png", debug=True)   # 這裡可試著調 sat_max / val_min
-#     # text = ocr_image(proc, psm=6)
-#     # print("===== OCR Result =====")
-#     # print(text)
+#     proc = preprocess2("test2.png", debug=True)   # 這裡可試著調 sat_max / val_min
+#     text = ocr_image(proc, psm=6)
+#     print("===== OCR Result =====")
+#     print(text)
 
 #     app = QApplication(sys.argv)
 #     win = MainWindow()
