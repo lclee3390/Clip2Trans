@@ -64,7 +64,7 @@ class TransparentSelector(QWidget):
 class MainWindow(QWidget):
     def __init__(self, preprocess_fn, ocr_fn):
         super().__init__()
-        self.setWindowTitle("OCR + Google 翻譯示範")
+        self.setWindowTitle("Clip2Trans")
         self.resize(1100, 720)
         QApplication.setStyle("Fusion")
 
@@ -123,6 +123,8 @@ class MainWindow(QWidget):
         pv_lay = QVBoxLayout(self.preview_card)
         pv_lay.setContentsMargins(12, 12, 12, 12)
         pv_lay.addWidget(self.preview)
+        
+
 
         # 左欄布局
         left = QWidget()
@@ -132,6 +134,7 @@ class MainWindow(QWidget):
         left_lay.addWidget(self.chk_preview)
         left_lay.addWidget(self.preview_card)
         left_lay.addStretch(1)
+        
 
         # ---- 右側：OCR / 翻譯（垂直分割）----
         self.txt_ocr = QTextEdit()
@@ -154,7 +157,7 @@ class MainWindow(QWidget):
         outer_split.addWidget(right_split)
         outer_split.setStretchFactor(0, 0)
         outer_split.setStretchFactor(1, 1)
-        left.setMinimumWidth(260)  # 左欄固定比較窄
+        # left.setMinimumWidth(260)  # 左欄固定比較窄
 
         # ---- Loading 標示 ----
         self.lbl_loading = QLabel("處理中，請稍候...")
@@ -312,7 +315,8 @@ class GeminiTranslator:
         if not text.strip():
             return ""
         prompt = (
-            f"Translate the following text into {target}.\n"
+            f"Translate the following OCR-extracted text into {target}.\n"
+            f"- This text is from OCR and may contain recognition errors; make small corrections when necessary to ensure natural and accurate meaning.\n"
             f"- Preserve line breaks, formatting, punctuation, and code blocks.\n"
             f"- Output only the translation, no explanations.\n\n"
             f"-----\n{text}\n-----"

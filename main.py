@@ -107,10 +107,15 @@ def preprocess2(
         processed = cv2.resize(processed, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
 
     if debug:
-        plt.figure(figsize=(10, 6))
-        plt.imshow(processed, cmap='gray')
-        plt.title('Mask after dual-channel filtering')
-        plt.axis('off')
+        # plt.figure(figsize=(10, 6))
+        # plt.imshow(processed, cmap='gray')
+        # plt.title('Mask after dual-channel filtering')
+        # plt.axis('off')
+        # plt.show()
+        
+        plt.figure(figsize=(12, 6))
+        plt.subplot(1, 2, 1); plt.imshow(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)); plt.title("orig"); plt.axis('off')
+        plt.subplot(1, 2, 2); plt.imshow(processed, cmap='gray'); plt.title("mask(inverted)"); plt.axis('off')
         plt.show()
 
     return processed
@@ -153,20 +158,21 @@ def merge_lines(text: str) -> str:
 
 
 # if __name__ == "__main__":
-#     proc = preprocess2("test2.png", debug=True)   # 這裡可試著調 sat_max / val_min
-#     text = ocr_image(proc, psm=6)
-#     print("===== OCR Result =====")
-#     print(text)
 
-#     app = QApplication(sys.argv)
-#     win = MainWindow()
-#     win.show()
-#     sys.exit(app.exec_())
 
+DEBUG = False
 
 if __name__ == "__main__":
-    app = QApplication(sys.argv)
-    # 把函式當 callback 傳給 GUI
-    win = MainWindow(preprocess, ocr_image)
-    win.show()
-    sys.exit(app.exec_())
+
+    if DEBUG:
+        proc = preprocess("test4.png", debug=True)   # 這裡可試著調 sat_max / val_min
+        text = ocr_image(proc, psm=6)
+        print("===== OCR Result =====")
+        print(text)
+
+    else:
+        app = QApplication(sys.argv)
+        # 把函式當 callback 傳給 GUI
+        win = MainWindow(preprocess, ocr_image)
+        win.show()
+        sys.exit(app.exec_())
