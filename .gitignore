@@ -1,2 +1,3 @@
 captures/
-__pycache__/capture_area_gui.cpython-313.pyc
+__pycache__/
+logs/

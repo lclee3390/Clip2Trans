@@ -20,8 +20,8 @@ try:
     _GEMINI_SDK_OK = True
 except Exception:
     _GEMINI_SDK_OK = False
-# ------------------ 半透明選取框 ------------------
 
+# ------------------ 半透明選取框 ------------------
 class TransparentSelector(QWidget):
     def __init__(self):
         super().__init__(flags=Qt.Tool | Qt.WindowStaysOnTopHint)
@@ -29,12 +29,13 @@ class TransparentSelector(QWidget):
         self.setWindowOpacity(0.25)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setStyleSheet("background:rgba(0,0,0,80); border:2px dashed red;")
-        self.setGeometry(200, 150, 400, 300)
+        # self.setGeometry(200, 150, 400, 300)
+        self.setGeometry(200, 200, 1200, 700)
 
     def paintEvent(self, event):
         painter = QPainter(self)
         pen = QPen(QColor("red"))
-        pen.setWidth(4)
+        pen.setWidth(10)
         painter.setPen(pen)
 
         # L 角的長度
@@ -65,7 +66,7 @@ class MainWindow(QWidget):
     def __init__(self, preprocess_fn, ocr_fn):
         super().__init__()
         self.setWindowTitle("Clip2Trans")
-        self.resize(1100, 720)
+        self.resize(700, 720)
         QApplication.setStyle("Fusion")
 
         # ---- 熱鍵 ----
@@ -78,7 +79,7 @@ class MainWindow(QWidget):
         self.selector.show()
 
         # ---- 控制列(上方Bar) ----
-        self.btn = QPushButton("擷取選區並翻譯")
+        self.btn = QPushButton("擷取選區並翻譯" + f" ( {hotkey_cut} )")
         self.btn.clicked.connect(self.capture_and_translate)
 
         self.cbo_engine = QComboBox()
@@ -159,6 +160,14 @@ class MainWindow(QWidget):
         outer_split.setStretchFactor(1, 1)
         # left.setMinimumWidth(260)  # 左欄固定比較窄
 
+                
+        # 允許左欄可被完全收合（保險起見）
+        outer_split.setCollapsible(0, True)
+        outer_split.setCollapsible(1, False)
+
+        # 確保左欄沒有最小寬度束縛
+        left.setMinimumWidth(0)
+
         # ---- Loading 標示 ----
         self.lbl_loading = QLabel("處理中，請稍候...")
         self.lbl_loading.setAlignment(Qt.AlignCenter)
@@ -168,7 +177,7 @@ class MainWindow(QWidget):
         # ---- 版面總佈局 ----
         root = QVBoxLayout(self)
         root.setContentsMargins(8, 8, 8, 8)
-        root.setSpacing(6)
+        # root.setSpacing(6)
         root.addLayout(top_bar)
         root.addWidget(outer_split, stretch=1)
         root.addWidget(self.lbl_loading)
@@ -185,6 +194,9 @@ class MainWindow(QWidget):
             self.gemini_translator = GeminiTranslator()
         except Exception as e:
             print(f"[Gemini 初始化略過] {e}")
+
+        QTimer.singleShot(0, lambda: outer_split.setSizes([0, self.width()]))
+
 
     # -------- 核心流程：截圖 → OCR → 翻譯 --------
     def capture_and_translate(self):
@@ -217,6 +229,19 @@ class MainWindow(QWidget):
             # 翻譯
             trans_text = self.do_translate(ocr_text)
             self.txt_trans.setPlainText(trans_text)
+
+            # 紀錄到文字檔
+            log_dir = Path.cwd() / "logs"
+            log_dir.mkdir(exist_ok=True)
+            log_file = log_dir / f"log_{time.strftime('%Y%m%d')}.txt"
+            with open(log_file, "a", encoding="utf-8") as f:
+                f.write(f"===== {time.strftime('%Y-%m-%d %H:%M:%S')} =====\n")
+                f.write("[OCR]\n")
+                f.write(ocr_text + "\n\n")
+                f.write("[Translation]\n")
+                f.write(trans_text + "\n\n")
+            print(f"已將 OCR 與翻譯內容追加到 {log_file}")
+            
         finally:
             self.lbl_loading.hide()
 
