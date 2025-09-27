@@ -4,7 +4,7 @@ from PyQt5.QtWidgets import QApplication
 from ocr_handler import preprocess3, ocr_image
 
 if __name__ == "__main__":
-    DEBUG = True
+    DEBUG = False
     
     if DEBUG:
         proc = preprocess3("test4.png", debug=True)   # 這裡可試著調 sat_max / val_min

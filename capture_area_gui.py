@@ -21,6 +21,8 @@ try:
 except Exception:
     _GEMINI_SDK_OK = False
 
+import requests
+
 # ------------------ 半透明選取框 ------------------
 class TransparentSelector(QWidget):
     def __init__(self):
@@ -84,6 +86,7 @@ class MainWindow(QWidget):
 
         self.cbo_engine = QComboBox()
         self.cbo_engine.addItem("Gemini")
+        self.cbo_engine.addItem("Perplexity")
         self.cbo_engine.addItem("Google (deep_translator)")
 
         self.chk_dark = QCheckBox("深色模式")
@@ -207,6 +210,12 @@ class MainWindow(QWidget):
         except Exception as e:
             print(f"[Gemini 初始化略過] {e}")
 
+        self.perplexity_translator = None
+        try:
+            self.perplexity_translator = PerplexityTranslator()
+        except Exception as e:
+            print(f"[Perplexity 初始化略過] {e}")
+
         QTimer.singleShot(0, lambda: outer_split.setSizes([0, self.width()]))
 
 
@@ -277,8 +286,17 @@ class MainWindow(QWidget):
                     try:
                         self.gemini_translator = GeminiTranslator()
                     except Exception as e:
-                        return f"[翻譯失敗] {e}"
+                        return f"[翻譯失敗-gemini] {e}"
                 return self.gemini_translator.translate(text, target="zh-TW")
+            elif engine.startswith("Perplexity"):
+                perplexity_translator = PerplexityTranslator()
+                if not perplexity_translator:
+                    try:
+                        perplexity_translator = PerplexityTranslator()
+                    except Exception as e:
+                        return f"[翻譯失敗-perp] {e}"
+                return self.perplexity_translator.translate(text, target="zh-TW")
+                
             else:
                 return self.translator.translate(text)
         except Exception as e:
@@ -360,3 +378,58 @@ class GeminiTranslator:
         )
         resp = self.model.generate_content(prompt)
         return (resp.text or "").strip()
+    
+class PerplexityTranslator:
+    def __init__(self, api_key: str = None, model: str = "sonar"):
+        """
+        model: 你可以傳你想用的 Perplexity 模型名稱
+        # Available options: sonar, sonar-pro, sonar-deep-research, sonar-reasoning, sonar-reasoning-pro 
+        """
+        self.api_key = api_key or os.getenv("PERPLEXITY_API_KEY")
+        if not self.api_key:
+            raise RuntimeError("PERPLEXITY_API_KEY 未設定")
+        self.model = model
+        # Perplexity Chat Completion endpoint
+        self.api_url = "https://api.perplexity.ai/chat/completions"
+
+    def translate(self, text: str, target: str = "zh-TW") -> str:
+        if not text.strip():
+            return ""
+
+        # 構造 prompt：你可以改這部分讓輸出更符合你要的格式
+        prompt = (
+            f"Translate the following OCR-extracted text into {target}.\n"
+            f"- The text may contain OCR errors; correct them if obvious, but preserve meaning.\n"
+            f"- Keep line breaks, formatting, punctuation, code blocks.\n"
+            f"- Output only the translation, no extra explanation.\n\n"
+            f"-----\n{text}\n-----"
+        )
+
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        payload = {
+            "model": self.model,
+            "messages": [
+                # 你可以加 system prompt 或 context prompt
+                {"role": "system", "content": "You are a translator assistant."},
+                {"role": "user", "content": prompt}
+            ],
+            "max_tokens": 512,
+            "temperature": 0.0,
+            "stream": False,
+        }
+
+        resp = requests.post(self.api_url, json=payload, headers=headers)
+        if resp.status_code != 200:
+            # 可加更多錯誤處理：重試、log、回傳空字串或 raise
+            raise RuntimeError(f"Perplexity API 呼叫錯誤：{resp.status_code}, {resp.text}")
+
+        j = resp.json()
+        # 根據 API 回傳結構提取答案
+        # 官方 Quickstart 的例子就是 result["choices"][0]["message"]["content"] :contentReference[oaicite:0]{index=0}
+        content = j.get("choices", [])[0].get("message", {}).get("content", "")
+        return content.strip()
+
