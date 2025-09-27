@@ -115,6 +115,65 @@ def preprocess2(
 
     return processed
 
+
+def preprocess3(img_path: str, debug: bool = False) -> np.ndarray:
+    """
+    適用：白字/亮色字（含藍/橘）＋暗背景＋陰影的遊戲文字。
+    回傳：黑字白底二值圖（Tesseract 友善）。
+    """
+    img = cv2.imread(img_path)
+    h, w = img.shape[:2]
+
+    # 1) L 通道 + CLAHE，做亮度規一化
+    lab  = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    L    = lab[:, :, 0]
+    clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+    Lc   = clahe.apply(L)
+
+    # 2) White Top-hat 擷取「亮小物體」（文字筆畫），做成 text-likeliness
+    k = max(9, (min(h, w)//60) | 1)  # 依影像大小調 kernel（需為奇數）
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
+    toph = cv2.morphologyEx(Lc, cv2.MORPH_TOPHAT, kernel)
+    _, th_otsu = cv2.threshold(toph, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+
+    # 3) HSV： (a) 白/灰亮字；(b) 亮色字（藍/橘），再以 text-likeliness 過濾
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    mask_white  = cv2.inRange(hsv, (0,   0, 170), (180, 90, 255))          # 低飽和 + 高亮
+    mask_blue   = cv2.inRange(hsv, (90, 70, 120), (140, 255, 255))         # 藍系亮字
+    mask_orange = cv2.inRange(hsv, (5,  80, 120), (25,  255, 255))         # 橘系亮字
+    mask_color  = cv2.bitwise_or(mask_blue, mask_orange)
+    mask_color  = cv2.bitwise_and(mask_color, th_otsu)                     # 只留像文字的部分
+
+    # 4) 合併 + 清理
+    mask = cv2.bitwise_or(mask_white, mask_color)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3,3), np.uint8), iterations=2)
+    mask = cv2.dilate(mask, np.ones((2,2), np.uint8), iterations=1)
+
+    # 5) 去小雜點（面積自適應）
+    num, labimg, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    min_area = max(40, (h*w)//4000)
+    for i in range(1, num):
+        if stats[i, cv2.CC_STAT_AREA] < min_area:
+            mask[labimg == i] = 0
+
+    # 6) 轉黑字白底 + 放大到近 300DPI
+    bin_img = cv2.bitwise_not(mask)
+    if max(h, w) < 1500:
+        bin_img = cv2.resize(bin_img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+
+    if debug:
+        # import matplotlib.pyplot as plt
+        # plt.imshow(bin_img, cmap='gray'); plt.axis('off'); plt.title('preprocessed'); plt.show()
+
+        plt.figure(figsize=(12, 6))
+        plt.subplot(1, 2, 1); plt.imshow(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)); plt.title("orig"); plt.axis('off')
+        plt.subplot(1, 2, 2); plt.imshow(bin_img, cmap='gray'); plt.title("mask(inverted)"); plt.axis('off')
+        plt.show()
+        
+
+
+    return bin_img
+
 # ----------- OCR --------------------------------------------------------
 def ocr_image(img: np.ndarray,
             psm: int = 6) -> str:

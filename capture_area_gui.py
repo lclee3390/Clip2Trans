@@ -66,11 +66,11 @@ class MainWindow(QWidget):
     def __init__(self, preprocess_fn, ocr_fn):
         super().__init__()
         self.setWindowTitle("Clip2Trans")
-        self.resize(700, 720)
+        self.resize(620, 720)
         QApplication.setStyle("Fusion")
 
         # ---- 熱鍵 ----
-        hotkey_cut = 'alt+/'
+        hotkey_cut = 'alt+.'
         keyboard.add_hotkey(hotkey_cut, lambda: QTimer.singleShot(0, self.capture_and_translate))
         print(f"[Hotkey] 按 {hotkey_cut} 來截圖+OCR+翻譯")
 
@@ -96,17 +96,29 @@ class MainWindow(QWidget):
         self.btn_retranslate = QPushButton("重新翻譯")
         self.btn_retranslate.clicked.connect(self.retranslate)
 
-        top_bar = QHBoxLayout()
+        # 第一行
+        top_row1 = QHBoxLayout()
+        top_row1.setSpacing(8)
+        top_row1.addWidget(self.btn)
+        top_row1.addStretch(1)
+        top_row1.addWidget(QLabel("翻譯引擎："))
+        top_row1.addWidget(self.cbo_engine)
+
+        # 第二行
+        top_row2 = QHBoxLayout()
+        top_row2.setSpacing(8)
+        top_row2.addWidget(self.chk_dark)
+        top_row2.addSpacing(8)
+        top_row2.addWidget(self.btn_retranslate)
+        top_row2.addStretch(1)
+
+        # 垂直排列兩行
+        top_bar = QVBoxLayout()
         top_bar.setContentsMargins(4, 4, 4, 4)
-        top_bar.setSpacing(8)
-        top_bar.addWidget(self.btn)
-        top_bar.addStretch(1)
-        top_bar.addWidget(QLabel("翻譯引擎："))
-        top_bar.addWidget(self.cbo_engine)
-        top_bar.addSpacing(8)
-        top_bar.addWidget(self.chk_dark)
-        top_bar.addSpacing(8)
-        top_bar.addWidget(self.btn_retranslate)
+        top_bar.setSpacing(4)
+        top_bar.addLayout(top_row1)
+        top_bar.addLayout(top_row2)
+
 
         # ---- 左側：控制＋預覽 ----
         self.chk_preview = QCheckBox("顯示截圖預覽")
@@ -327,7 +339,7 @@ class MainWindow(QWidget):
 
 
 class GeminiTranslator:  
-    def __init__(self, api_key: str = None, model: str = "gemini-2.0-flash-lite"):
+    def __init__(self, api_key: str = None, model: str = "gemini-2.5-flash-lite"):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
         if not self.api_key:
             raise RuntimeError("GEMINI_API_KEY 未設定")

@@ -1,13 +1,13 @@
 import sys
 from capture_area_gui import MainWindow
 from PyQt5.QtWidgets import QApplication
-from ocr_handler import preprocess, ocr_image
+from ocr_handler import preprocess3, ocr_image
 
 if __name__ == "__main__":
-    DEBUG = False
+    DEBUG = True
     
     if DEBUG:
-        proc = preprocess("test4.png", debug=True)   # 這裡可試著調 sat_max / val_min
+        proc = preprocess3("test4.png", debug=True)   # 這裡可試著調 sat_max / val_min
         text = ocr_image(proc, psm=6)
         print("===== OCR Result =====")
         print(text)
@@ -15,6 +15,6 @@ if __name__ == "__main__":
     else:
         app = QApplication(sys.argv)
         # 把函式當 callback 傳給 GUI
-        win = MainWindow(preprocess, ocr_image)
+        win = MainWindow(preprocess3, ocr_image)
         win.show()
         sys.exit(app.exec_())
