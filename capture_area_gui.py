@@ -87,6 +87,7 @@ class MainWindow(QWidget):
         self.cbo_engine = QComboBox()
         self.cbo_engine.addItem("Gemini")
         self.cbo_engine.addItem("Perplexity")
+        self.cbo_engine.addItem("OpenRouter")
         self.cbo_engine.addItem("Google (deep_translator)")
 
         self.chk_dark = QCheckBox("深色模式")
@@ -204,18 +205,29 @@ class MainWindow(QWidget):
 
         # ---- 主題＋Gemini ----
         # self.apply_theme("dark")
+
+        # gemini
         self.gemini_translator = None
         try:
             self.gemini_translator = GeminiTranslator()
         except Exception as e:
             print(f"[Gemini 初始化略過] {e}")
 
+        # perplexity
         self.perplexity_translator = None
         try:
             self.perplexity_translator = PerplexityTranslator()
         except Exception as e:
             print(f"[Perplexity 初始化略過] {e}")
 
+        # openrouter
+        self.openrouter_translator = None
+        try:
+            self.openrouter_translator = OpenRouterTranslator()
+        except Exception as e:
+            print(f"[OpenRouter 初始化略過] {e}")
+
+        # ======
         QTimer.singleShot(0, lambda: outer_split.setSizes([0, self.width()]))
 
 
@@ -296,7 +308,14 @@ class MainWindow(QWidget):
                     except Exception as e:
                         return f"[翻譯失敗-perp] {e}"
                 return self.perplexity_translator.translate(text, target="zh-TW")
-                
+            elif engine.startswith("OpenRouter"):
+                openrouter_translator = OpenRouterTranslator()
+                if not openrouter_translator:
+                    try:
+                        openrouter_translator = OpenRouterTranslator()
+                    except Exception as e:
+                        return f"[翻譯失敗-or] {e}"
+                return self.openrouter_translator.translate(text, target="zh-TW")
             else:
                 return self.translator.translate(text)
         except Exception as e:
@@ -433,3 +452,66 @@ class PerplexityTranslator:
         content = j.get("choices", [])[0].get("message", {}).get("content", "")
         return content.strip()
 
+
+class OpenRouterTranslator:
+    """
+    以 OpenRouter 統一 API 呼叫各家模型（預設用 Perplexity 的 Sonar）。
+    需要環境變數：
+      - OPENROUTER_API_KEY（必填）
+      - OPENROUTER_REFERRER（選填，用於 OpenRouter 排行曝光/辨識）
+      - OPENROUTER_TITLE（選填，用於 OpenRouter 排行曝光/辨識）
+    qwen/qwen3-30b-a3b:free
+    openai/gpt-oss-120b:free
+    x-ai/grok-4-fast:free
+    deepseek/deepseek-chat-v3.1:free
+    """
+    def __init__(self, api_key: str = None, model: str = "deepseek/deepseek-chat-v3.1:free"):
+        # 模型 ID 需用 OpenRouter 的格式，例如 "perplexity/sonar", "perplexity/sonar-pro"
+        # 其他模型與價格/上下文可在 models 目錄查詢
+        self.api_key = api_key or os.getenv("OPENROUTER_API_KEY")
+        if not self.api_key:
+            raise RuntimeError("OPENROUTER_API_KEY 未設定")
+        self.model = model
+        self.api_url = "https://openrouter.ai/api/v1/chat/completions"
+
+        # 建議加的可選 header：HTTP-Referer / X-Title
+        self.http_referer = os.getenv("OPENROUTER_REFERRER", "https://local-app")
+        self.app_title = os.getenv("OPENROUTER_TITLE", "Clip2Trans")
+
+    def translate(self, text: str, target: str = "zh-TW") -> str:
+        if not text.strip():
+            return ""
+
+        prompt = (
+            f"Translate the following OCR-extracted text into {target}.\n"
+            f"- The text may contain OCR errors; correct them if obvious, but preserve meaning.\n"
+            f"- Keep line breaks, formatting, punctuation, and code blocks.\n"
+            f"- Output only the translation, no extra explanation.\n\n"
+            f"-----\n{text}\n-----"
+        )
+
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            # 可選但推薦
+            "HTTP-Referer": self.http_referer,
+            "X-Title": self.app_title,
+        }
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": "You are a translator assistant."},
+                {"role": "user", "content": prompt}
+            ],
+            "max_tokens": 512,
+            "temperature": 0.0,
+            "stream": False,   # 需要串流可設 True，見下方備註
+        }
+
+        resp = requests.post(self.api_url, headers=headers, json=payload, timeout=60)
+        if resp.status_code != 200:
+            raise RuntimeError(f"OpenRouter API 呼叫錯誤：{resp.status_code}, {resp.text}")
+
+        j = resp.json()
+        return j.get("choices", [])[0].get("message", {}).get("content", "").strip()
