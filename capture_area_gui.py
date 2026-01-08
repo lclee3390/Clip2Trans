@@ -11,7 +11,7 @@ from PyQt5.QtGui import QFont,QPainter, QPen, QColor, QPalette
 import keyboard                               
 from PyQt5.QtCore import QTimer 
 
-from translators import TRANSLATOR_REGISTRY, translate_text
+from translators import build_registry, translate_text
 
 
 # ------------------ OCR+翻譯 worker ------------------
@@ -19,7 +19,7 @@ class OcrTranslateWorker(QObject):
     finished = pyqtSignal(str, str)
     error = pyqtSignal(str)
 
-    def __init__(self, preprocess_fn, ocr_fn, engine_key: str, img_path: Path = None, ocr_text: str = None, cache: dict = None):
+    def __init__(self, preprocess_fn, ocr_fn, engine_key: str, img_path: Path = None, ocr_text: str = None, cache: dict = None, registry: dict = None):
         super().__init__()
         self.preprocess_fn = preprocess_fn
         self.ocr_fn = ocr_fn
@@ -27,6 +27,7 @@ class OcrTranslateWorker(QObject):
         self.img_path = img_path
         self.ocr_text = ocr_text
         self.cache = cache
+        self.registry = registry
         self._cancelled = False
 
     def cancel(self):
@@ -53,7 +54,13 @@ class OcrTranslateWorker(QObject):
             if not ocr_text.strip() or ocr_text.startswith("[OCR 錯誤]"):
                 trans_text = ""
             else:
-                trans_text = translate_text(self.engine_key, ocr_text, target="zh-TW", cache=self.cache)
+                trans_text = translate_text(
+                    self.engine_key,
+                    ocr_text,
+                    target="zh-TW",
+                    cache=self.cache,
+                    registry=self.registry,
+                )
             self.finished.emit(ocr_text, trans_text)
         except Exception as e:
             self.error.emit(str(e))
@@ -121,7 +128,8 @@ class MainWindow(QWidget):
         self.btn.clicked.connect(self.capture_and_translate)
 
         self.cbo_engine = QComboBox()
-        for key, plugin_cls in TRANSLATOR_REGISTRY.items():
+        self._translator_registry = build_registry()
+        for key, plugin_cls in self._translator_registry.items():
             self.cbo_engine.addItem(plugin_cls.label, key)
 
         self.chk_dark = QCheckBox("深色模式")
@@ -357,6 +365,7 @@ class MainWindow(QWidget):
             img_path=img_path,
             ocr_text=ocr_text,
             cache=self._translator_cache,
+            registry=self._translator_registry,
         )
         self._worker.moveToThread(self._worker_thread)
         self._worker_thread.started.connect(self._worker.run)

@@ -4,6 +4,46 @@
 
 ```
 
+## Translator plugins
+
+### Configure enabled engines
+
+Create or edit `translators.json`:
+
+```json
+{
+  "enabled": ["gemini", "perplexity", "openrouter", "google"]
+}
+```
+
+You can also point to another config file with:
+
+```
+CLIP2TRANS_TRANSLATORS_CONFIG=path/to/your_config.json
+```
+
+### Add a new plugin
+
+1) Create a new module in `translators/` (for example `translators/myengine.py`).
+2) Implement a plugin class that inherits `TranslatorPlugin` and set `key`/`label`.
+3) Export `PLUGIN = YourPluginClass`.
+4) Register it in `translators/__init__.py` in `AVAILABLE_PLUGINS`.
+5) Add the `key` to `translators.json` if you want it enabled.
+
+Minimal example:
+
+```python
+from .base import TranslatorPlugin
+
+class MyEnginePlugin(TranslatorPlugin):
+    key = "myengine"
+    label = "MyEngine"
+
+    def translate(self, text: str, target: str = "zh-TW") -> str:
+        return text
+
+PLUGIN = MyEnginePlugin
+```
 
 ## LLM
 
