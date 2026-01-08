@@ -1,27 +1,63 @@
-import sys, time, os
+import time
 from pathlib import Path
 
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QPushButton, QVBoxLayout,
     QLabel, QTextEdit, QSplitter, QComboBox, QCheckBox, QHBoxLayout, QFrame
 )
-from PyQt5.QtCore import Qt, QRect
-from PyQt5.QtGui import QPixmap
+from PyQt5.QtCore import Qt, pyqtSignal, QObject, QThread
 from PyQt5.QtGui import QFont,QPainter, QPen, QColor, QPalette
 
-from PIL import Image
-import pytesseract
-# from googletrans import Translator
-from deep_translator import GoogleTranslator
 import keyboard                               
 from PyQt5.QtCore import QTimer 
-try:
-    import google.generativeai as genai  
-    _GEMINI_SDK_OK = True
-except Exception:
-    _GEMINI_SDK_OK = False
 
-import requests
+from translators import TRANSLATOR_REGISTRY, translate_text
+
+
+# ------------------ OCR+翻譯 worker ------------------
+class OcrTranslateWorker(QObject):
+    finished = pyqtSignal(str, str)
+    error = pyqtSignal(str)
+
+    def __init__(self, preprocess_fn, ocr_fn, engine_key: str, img_path: Path = None, ocr_text: str = None, cache: dict = None):
+        super().__init__()
+        self.preprocess_fn = preprocess_fn
+        self.ocr_fn = ocr_fn
+        self.engine_key = engine_key
+        self.img_path = img_path
+        self.ocr_text = ocr_text
+        self.cache = cache
+        self._cancelled = False
+
+    def cancel(self):
+        self._cancelled = True
+
+    def run(self):
+        try:
+            if self.ocr_text is None:
+                try:
+                    processed = self.preprocess_fn(str(self.img_path))
+                    if self._cancelled:
+                        self.finished.emit("", "")
+                        return
+                    ocr_text = self.ocr_fn(processed).strip()
+                except Exception as e:
+                    ocr_text = f"[OCR 錯誤] {e}"
+            else:
+                ocr_text = (self.ocr_text or "").strip()
+
+            if self._cancelled:
+                self.finished.emit("", "")
+                return
+
+            if not ocr_text.strip() or ocr_text.startswith("[OCR 錯誤]"):
+                trans_text = ""
+            else:
+                trans_text = translate_text(self.engine_key, ocr_text, target="zh-TW", cache=self.cache)
+            self.finished.emit(ocr_text, trans_text)
+        except Exception as e:
+            self.error.emit(str(e))
+
 
 # ------------------ 半透明選取框 ------------------
 class TransparentSelector(QWidget):
@@ -85,10 +121,8 @@ class MainWindow(QWidget):
         self.btn.clicked.connect(self.capture_and_translate)
 
         self.cbo_engine = QComboBox()
-        self.cbo_engine.addItem("Gemini")
-        self.cbo_engine.addItem("Perplexity")
-        self.cbo_engine.addItem("OpenRouter")
-        self.cbo_engine.addItem("Google (deep_translator)")
+        for key, plugin_cls in TRANSLATOR_REGISTRY.items():
+            self.cbo_engine.addItem(plugin_cls.label, key)
 
         self.chk_dark = QCheckBox("深色模式")
         self.chk_dark.stateChanged.connect(
@@ -99,6 +133,14 @@ class MainWindow(QWidget):
 
         self.btn_retranslate = QPushButton("重新翻譯")
         self.btn_retranslate.clicked.connect(self.retranslate)
+
+        self.btn_reocr = QPushButton("重新 OCR")
+        self.btn_reocr.setEnabled(False)
+        self.btn_reocr.clicked.connect(self.reocr)
+
+        self.btn_cancel = QPushButton("取消")
+        self.btn_cancel.setEnabled(False)
+        self.btn_cancel.clicked.connect(self.cancel_work)
 
         # 第一行
         top_row1 = QHBoxLayout()
@@ -114,6 +156,8 @@ class MainWindow(QWidget):
         top_row2.addWidget(self.chk_dark)
         top_row2.addSpacing(8)
         top_row2.addWidget(self.btn_retranslate)
+        top_row2.addWidget(self.btn_reocr)
+        top_row2.addWidget(self.btn_cancel)
         top_row2.addStretch(1)
 
         # 垂直排列兩行
@@ -198,34 +242,19 @@ class MainWindow(QWidget):
         root.addWidget(outer_split, stretch=1)
         root.addWidget(self.lbl_loading)
 
-        # ---- 翻譯器實例／函式注入 ----
-        self.translator = GoogleTranslator(source="auto", target="zh-TW")
+        # ---- 函式注入 ----
         self.preprocess_fn = preprocess_fn
         self.ocr_fn = ocr_fn
 
         # ---- 主題＋Gemini ----
         # self.apply_theme("dark")
 
-        # gemini
-        self.gemini_translator = None
-        try:
-            self.gemini_translator = GeminiTranslator()
-        except Exception as e:
-            print(f"[Gemini 初始化略過] {e}")
-
-        # perplexity
-        self.perplexity_translator = None
-        try:
-            self.perplexity_translator = PerplexityTranslator()
-        except Exception as e:
-            print(f"[Perplexity 初始化略過] {e}")
-
-        # openrouter
-        self.openrouter_translator = None
-        try:
-            self.openrouter_translator = OpenRouterTranslator()
-        except Exception as e:
-            print(f"[OpenRouter 初始化略過] {e}")
+        # ---- 背景工作 ----
+        self._busy = False
+        self._worker_thread = None
+        self._worker = None
+        self._translator_cache = {}
+        self._last_capture_path = None
 
         # ======
         QTimer.singleShot(0, lambda: outer_split.setSizes([0, self.width()]))
@@ -233,15 +262,28 @@ class MainWindow(QWidget):
 
     # -------- 核心流程：截圖 → OCR → 翻譯 --------
     def capture_and_translate(self):
+        if self._busy:
+            return
+        self._set_busy(True)
         self.lbl_loading.show()
         QApplication.processEvents()
         try:
             geom = self.selector.geometry()
-            screen = QApplication.primaryScreen()
+            screen = QApplication.screenAt(geom.center()) or QApplication.primaryScreen()
 
             # 避免截到紅框
             self.selector.hide(); QApplication.processEvents()
-            pix = screen.grabWindow(0, geom.x(), geom.y(), geom.width(), geom.height())
+            screen_geom = screen.geometry()
+            ratio = screen.devicePixelRatio()
+            local_x = geom.x() - screen_geom.x()
+            local_y = geom.y() - screen_geom.y()
+            pix = screen.grabWindow(
+                0,
+                int(local_x * ratio),
+                int(local_y * ratio),
+                int(geom.width() * ratio),
+                int(geom.height() * ratio),
+            )
             self.selector.show()
 
             # 存檔
@@ -249,34 +291,19 @@ class MainWindow(QWidget):
             filename = out_dir / f"capture_{time.strftime('%Y%m%d_%H%M%S')}.png"
             pix.save(str(filename))
             print(f"Saved → {filename}")
+            self._last_capture_path = filename
+            self.btn_reocr.setEnabled(True)
 
             # 縮圖（無論是否顯示，都先更新資料）
             thumb = pix.scaled(520, 320, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             self.preview.setPixmap(thumb)
             self.preview.setVisible(self.chk_preview.isChecked())
 
-            # OCR
-            ocr_text = self.do_ocr(filename)
-            self.txt_ocr.setPlainText(ocr_text)
-
-            # 翻譯
-            trans_text = self.do_translate(ocr_text)
-            self.txt_trans.setPlainText(trans_text)
-
-            # 紀錄到文字檔
-            log_dir = Path.cwd() / "logs"
-            log_dir.mkdir(exist_ok=True)
-            log_file = log_dir / f"log_{time.strftime('%Y%m%d')}.txt"
-            with open(log_file, "a", encoding="utf-8") as f:
-                f.write(f"===== {time.strftime('%Y-%m-%d %H:%M:%S')} =====\n")
-                f.write("[OCR]\n")
-                f.write(ocr_text + "\n\n")
-                f.write("[Translation]\n")
-                f.write(trans_text + "\n\n")
-            print(f"已將 OCR 與翻譯內容追加到 {log_file}")
-            
+            # 背景 OCR+翻譯
+            self._start_worker(img_path=filename)
         finally:
-            self.lbl_loading.hide()
+            if not self._busy:
+                self.lbl_loading.hide()
 
     # ----------- OCR 工具函式 -----------
     def do_ocr(self, img_path: Path) -> str:
@@ -287,49 +314,95 @@ class MainWindow(QWidget):
         except Exception as e:
             return f"[OCR 錯誤] {e}"
 
-    # ----------- 翻譯工具函式 -----------
-    def do_translate(self, text: str) -> str:
-        if not text.strip():
-            return ""
-        try:
-            engine = self.cbo_engine.currentText()
-            if engine.startswith("Gemini"):
-                if not self.gemini_translator:
-                    try:
-                        self.gemini_translator = GeminiTranslator()
-                    except Exception as e:
-                        return f"[翻譯失敗-gemini] {e}"
-                return self.gemini_translator.translate(text, target="zh-TW")
-            elif engine.startswith("Perplexity"):
-                perplexity_translator = PerplexityTranslator()
-                if not perplexity_translator:
-                    try:
-                        perplexity_translator = PerplexityTranslator()
-                    except Exception as e:
-                        return f"[翻譯失敗-perp] {e}"
-                return self.perplexity_translator.translate(text, target="zh-TW")
-            elif engine.startswith("OpenRouter"):
-                openrouter_translator = OpenRouterTranslator()
-                if not openrouter_translator:
-                    try:
-                        openrouter_translator = OpenRouterTranslator()
-                    except Exception as e:
-                        return f"[翻譯失敗-or] {e}"
-                return self.openrouter_translator.translate(text, target="zh-TW")
-            else:
-                return self.translator.translate(text)
-        except Exception as e:
-            return f"[翻譯失敗] {e}"
-
     def retranslate(self):
+        if self._busy:
+            return
+        self._set_busy(True)
         self.lbl_loading.show()
         QApplication.processEvents()
         try:
             ocr_text = self.txt_ocr.toPlainText()
-            trans_text = self.do_translate(ocr_text)
-            self.txt_trans.setPlainText(trans_text)
+            self._start_worker(ocr_text=ocr_text)
         finally:
-            self.lbl_loading.hide()
+            if not self._busy:
+                self.lbl_loading.hide()
+
+    def reocr(self):
+        if self._busy or not self._last_capture_path:
+            return
+        self._set_busy(True)
+        self.lbl_loading.show()
+        QApplication.processEvents()
+        try:
+            self._start_worker(img_path=self._last_capture_path)
+        finally:
+            if not self._busy:
+                self.lbl_loading.hide()
+
+    def _set_busy(self, busy: bool):
+        self._busy = busy
+        self.btn.setEnabled(not busy)
+        self.btn_retranslate.setEnabled(not busy)
+        self.cbo_engine.setEnabled(not busy)
+        self.btn_cancel.setEnabled(busy)
+        self.btn_reocr.setEnabled((not busy) and self._last_capture_path is not None)
+
+    def _start_worker(self, img_path: Path = None, ocr_text: str = None):
+        engine_key = self.cbo_engine.currentData()
+        self._worker_thread = QThread()
+        self._worker = OcrTranslateWorker(
+            preprocess_fn=self.preprocess_fn,
+            ocr_fn=self.ocr_fn,
+            engine_key=engine_key,
+            img_path=img_path,
+            ocr_text=ocr_text,
+            cache=self._translator_cache,
+        )
+        self._worker.moveToThread(self._worker_thread)
+        self._worker_thread.started.connect(self._worker.run)
+        self._worker.finished.connect(self._on_worker_finished)
+        self._worker.error.connect(self._on_worker_error)
+        self._worker.finished.connect(self._worker_thread.quit)
+        self._worker.finished.connect(self._worker.deleteLater)
+        self._worker_thread.finished.connect(self._worker_thread.deleteLater)
+        self._worker_thread.start()
+
+    def cancel_work(self):
+        if not self._busy or not self._worker:
+            return
+        self._worker.cancel()
+        self.lbl_loading.setText("已取消，正在收尾...")
+
+    def _on_worker_finished(self, ocr_text: str, trans_text: str):
+        if not ocr_text and not trans_text and self._busy:
+            self._finish_worker()
+            return
+        self.txt_ocr.setPlainText(ocr_text)
+        if ocr_text.startswith("[OCR 錯誤]"):
+            self.txt_trans.setPlainText("OCR 失敗，請按「重新 OCR」再試一次。")
+        else:
+            self.txt_trans.setPlainText(trans_text)
+        if ocr_text.strip() or trans_text.strip():
+            log_dir = Path.cwd() / "logs"
+            log_dir.mkdir(exist_ok=True)
+            log_file = log_dir / f"log_{time.strftime('%Y%m%d')}.txt"
+            with open(log_file, "a", encoding="utf-8") as f:
+                f.write(f"===== {time.strftime('%Y-%m-%d %H:%M:%S')} =====\n")
+                f.write("[OCR]\n")
+                f.write(ocr_text + "\n\n")
+                f.write("[Translation]\n")
+                f.write(trans_text + "\n\n")
+            print(f"已將 OCR 與翻譯內容追加到 {log_file}")
+        self._finish_worker()
+
+    def _on_worker_error(self, msg: str):
+        self.txt_trans.setPlainText(f"[處理失敗] {msg}")
+        self._finish_worker()
+
+    def _finish_worker(self):
+        self.lbl_loading.setText("處理中，請稍候...")
+        self.lbl_loading.hide()
+        self._set_busy(False)
 
     def apply_theme(self, mode: str):
         app = QApplication.instance()
@@ -375,143 +448,3 @@ class MainWindow(QWidget):
         return super().closeEvent(event)
 
 
-class GeminiTranslator:  
-    def __init__(self, api_key: str = None, model: str = "gemini-2.5-flash-lite"):
-        self.api_key = api_key or os.getenv("GEMINI_API_KEY")
-        if not self.api_key:
-            raise RuntimeError("GEMINI_API_KEY 未設定")
-        if not _GEMINI_SDK_OK:
-            raise RuntimeError("未安裝 google-generativeai 套件")
-        genai.configure(api_key=self.api_key)
-        self.model = genai.GenerativeModel(model)
-
-    def translate(self, text: str, target: str = "zh-TW") -> str:
-        if not text.strip():
-            return ""
-        prompt = (
-            f"Translate the following OCR-extracted text into {target}.\n"
-            f"- This text is from OCR and may contain recognition errors; make small corrections when necessary to ensure natural and accurate meaning.\n"
-            f"- Preserve line breaks, formatting, punctuation, and code blocks.\n"
-            f"- Output only the translation, no explanations.\n\n"
-            f"-----\n{text}\n-----"
-        )
-        resp = self.model.generate_content(prompt)
-        return (resp.text or "").strip()
-    
-class PerplexityTranslator:
-    def __init__(self, api_key: str = None, model: str = "sonar"):
-        """
-        model: 你可以傳你想用的 Perplexity 模型名稱
-        # Available options: sonar, sonar-pro, sonar-deep-research, sonar-reasoning, sonar-reasoning-pro 
-        """
-        self.api_key = api_key or os.getenv("PERPLEXITY_API_KEY")
-        if not self.api_key:
-            raise RuntimeError("PERPLEXITY_API_KEY 未設定")
-        self.model = model
-        # Perplexity Chat Completion endpoint
-        self.api_url = "https://api.perplexity.ai/chat/completions"
-
-    def translate(self, text: str, target: str = "zh-TW") -> str:
-        if not text.strip():
-            return ""
-
-        # 構造 prompt：你可以改這部分讓輸出更符合你要的格式
-        prompt = (
-            f"Translate the following OCR-extracted text into {target}.\n"
-            f"- The text may contain OCR errors; correct them if obvious, but preserve meaning.\n"
-            f"- Keep line breaks, formatting, punctuation, code blocks.\n"
-            f"- Output only the translation, no extra explanation.\n\n"
-            f"-----\n{text}\n-----"
-        )
-
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
-        payload = {
-            "model": self.model,
-            "messages": [
-                # 你可以加 system prompt 或 context prompt
-                {"role": "system", "content": "You are a translator assistant."},
-                {"role": "user", "content": prompt}
-            ],
-            "max_tokens": 512,
-            "temperature": 0.0,
-            "stream": False,
-        }
-
-        resp = requests.post(self.api_url, json=payload, headers=headers)
-        if resp.status_code != 200:
-            # 可加更多錯誤處理：重試、log、回傳空字串或 raise
-            raise RuntimeError(f"Perplexity API 呼叫錯誤：{resp.status_code}, {resp.text}")
-
-        j = resp.json()
-        # 根據 API 回傳結構提取答案
-        # 官方 Quickstart 的例子就是 result["choices"][0]["message"]["content"] :contentReference[oaicite:0]{index=0}
-        content = j.get("choices", [])[0].get("message", {}).get("content", "")
-        return content.strip()
-
-
-class OpenRouterTranslator:
-    """
-    以 OpenRouter 統一 API 呼叫各家模型（預設用 Perplexity 的 Sonar）。
-    需要環境變數：
-      - OPENROUTER_API_KEY（必填）
-      - OPENROUTER_REFERRER（選填，用於 OpenRouter 排行曝光/辨識）
-      - OPENROUTER_TITLE（選填，用於 OpenRouter 排行曝光/辨識）
-    qwen/qwen3-30b-a3b:free
-    openai/gpt-oss-120b:free
-    x-ai/grok-4-fast:free
-    deepseek/deepseek-chat-v3.1:free
-    """
-    def __init__(self, api_key: str = None, model: str = "deepseek/deepseek-chat-v3.1:free"):
-        # 模型 ID 需用 OpenRouter 的格式，例如 "perplexity/sonar", "perplexity/sonar-pro"
-        # 其他模型與價格/上下文可在 models 目錄查詢
-        self.api_key = api_key or os.getenv("OPENROUTER_API_KEY")
-        if not self.api_key:
-            raise RuntimeError("OPENROUTER_API_KEY 未設定")
-        self.model = model
-        self.api_url = "https://openrouter.ai/api/v1/chat/completions"
-
-        # 建議加的可選 header：HTTP-Referer / X-Title
-        self.http_referer = os.getenv("OPENROUTER_REFERRER", "https://local-app")
-        self.app_title = os.getenv("OPENROUTER_TITLE", "Clip2Trans")
-
-    def translate(self, text: str, target: str = "zh-TW") -> str:
-        if not text.strip():
-            return ""
-
-        prompt = (
-            f"Translate the following OCR-extracted text into {target}.\n"
-            f"- The text may contain OCR errors; correct them if obvious, but preserve meaning.\n"
-            f"- Keep line breaks, formatting, punctuation, and code blocks.\n"
-            f"- Output only the translation, no extra explanation.\n\n"
-            f"-----\n{text}\n-----"
-        )
-
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            # 可選但推薦
-            "HTTP-Referer": self.http_referer,
-            "X-Title": self.app_title,
-        }
-        payload = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": "You are a translator assistant."},
-                {"role": "user", "content": prompt}
-            ],
-            "max_tokens": 512,
-            "temperature": 0.0,
-            "stream": False,   # 需要串流可設 True，見下方備註
-        }
-
-        resp = requests.post(self.api_url, headers=headers, json=payload, timeout=60)
-        if resp.status_code != 200:
-            raise RuntimeError(f"OpenRouter API 呼叫錯誤：{resp.status_code}, {resp.text}")
-
-        j = resp.json()
-        return j.get("choices", [])[0].get("message", {}).get("content", "").strip()
