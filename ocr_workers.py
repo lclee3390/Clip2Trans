@@ -22,13 +22,14 @@ class OcrTranslateWorker(QObject):
     error = pyqtSignal(str)
     preview = pyqtSignal(object, object)
 
-    def __init__(self, preprocess_fn, ocr_fn, engine_key: str, img_path: Path = None, ocr_text: str = None, cache: dict = None, registry: dict = None, preprocess_params: dict = None, ocr_params: dict = None, detect_roi_fn=None, roi_params: dict = None, only_ocr: bool = False):
+    def __init__(self, preprocess_fn, ocr_fn, engine_key: str, img_path: Path = None, ocr_text: str = None, cache: dict = None, registry: dict = None, preprocess_params: dict = None, ocr_params: dict = None, detect_roi_fn=None, roi_params: dict = None, only_ocr: bool = False, results=None):
         super().__init__()
         self.preprocess_fn = preprocess_fn
         self.ocr_fn = ocr_fn
         self.engine_key = engine_key
         self.img_path = img_path
         self.ocr_text = ocr_text
+        self.results = results
         self.cache = cache
         self.registry = registry
         self.preprocess_params = preprocess_params or {}
@@ -68,13 +69,23 @@ class OcrTranslateWorker(QObject):
             if not ocr_text.strip() or ocr_text.startswith("[OCR 錯誤]") or self.only_ocr:
                 trans_text = ""
             else:
-                trans_text = translate_text(
-                    self.engine_key,
-                    ocr_text,
-                    target="zh-TW",
-                    cache=self.cache,
-                    registry=self.registry,
-                )
+                target = "zh-TW"
+                key = (self.engine_key, target, ocr_text)
+                # Explicit retranslation always refreshes the cached result.
+                if self.ocr_text is None and self.results is not None and key in self.results:
+                    trans_text = self.results[key]
+                    self.results.move_to_end(key)
+                else:
+                    trans_text = translate_text(
+                        self.engine_key, ocr_text, target=target,
+                        cache=self.cache, registry=self.registry,
+                    ) or ""
+                    if (self.results is not None and not self._cancelled
+                            and trans_text.strip() and not trans_text.startswith("[翻譯失敗")):
+                        self.results[key] = trans_text
+                        self.results.move_to_end(key)
+                        if len(self.results) > 128:
+                            self.results.popitem(last=False)
             if self._cancelled:
                 return
             self.finished.emit(ocr_text, trans_text, confidence)

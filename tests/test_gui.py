@@ -140,3 +140,25 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.win._collect_preset_params()["lang"], "eng+chi_tra")
         with patch.object(ocr.pytesseract, "get_languages", side_effect=OSError):
             self.assertEqual(ocr.installed_languages(), [])
+
+    def test_cache_retries_failures_and_manual_refresh(self):
+        w = self.win
+        w.ocr_fn = lambda img, with_confidence=False: ("hello", 87.5)
+        with patch("ocr_workers.translate_text", side_effect=["[翻譯失敗] offline", "one", "two", "three"]) as api:
+            for expected in ("[翻譯失敗] offline", "one", "one"):
+                w.reocr()
+                self.wait_until(lambda: not w._busy)
+                self.assertEqual(w.txt_trans.toPlainText(), expected)
+            self.assertEqual(api.call_count, 2)
+            w.retranslate()
+            self.wait_until(lambda: not w._busy)
+            self.assertIn("87.5", w.lbl_confidence.text())
+            w.reocr()
+            self.wait_until(lambda: not w._busy)
+            self.assertEqual(w.txt_trans.toPlainText(), "two")
+            w.cbo_engine.addItem("other", "other")
+            w.cbo_engine.setCurrentIndex(w.cbo_engine.count() - 1)
+            w.reocr()
+            self.wait_until(lambda: not w._busy)
+            self.assertEqual(w.txt_trans.toPlainText(), "three")
+            self.assertEqual(api.call_count, 4)

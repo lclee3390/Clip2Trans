@@ -1,3 +1,4 @@
+from collections import OrderedDict
 import inspect
 import time
 from pathlib import Path
@@ -251,6 +252,7 @@ class MainWindow(QWidget):
         self._worker_thread = None
         self._worker = None
         self._translator_cache = {}
+        self._translation_results = OrderedDict()
         self._last_capture_path = None
 
         # ======
@@ -782,6 +784,7 @@ class MainWindow(QWidget):
             img_path=img_path,
             ocr_text=ocr_text,
             cache=self._translator_cache,
+            results=self._translation_results,
             registry=self._translator_registry,
             preprocess_params=preprocess_params,
             ocr_params=ocr_params,
