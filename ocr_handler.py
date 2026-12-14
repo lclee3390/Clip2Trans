@@ -1,6 +1,7 @@
 
 import csv
 from choice_badges import restore_choices
+from ocr_ellipsis import restore_ellipsis
 import cv2
 import numpy as np
 import pytesseract
@@ -488,6 +489,7 @@ def _restore_pronoun(text, img, rows):
 
 def _format_ocr(text, img, rows):
     text = _restore_pronoun(text, img, rows)
+    text = restore_ellipsis(text, img, rows)
     return merge_lines(restore_choices(text, img))
 
 
