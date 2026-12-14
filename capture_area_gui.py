@@ -351,7 +351,7 @@ class MainWindow(QWidget):
             ("blue_h_low", "藍色色相下限", 179, 100),
             ("blue_h_high", "藍色色相上限", 179, 130),
             ("blue_s_min", "藍色飽和度下限", 255, 60),
-            ("blue_v_min", "藍色亮度下限", 255, 120),
+            ("blue_v_min", "藍色亮度下限", 255, 90),
         ):
             field = QSpinBox()
             field.setRange(0, upper)

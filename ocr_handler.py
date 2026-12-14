@@ -133,10 +133,10 @@ def preprocess2(
     blue_h_low: int = 100,        # 藍字 H 下界 (0–179)
     blue_h_high: int = 130,       # 藍字 H 上界
     blue_s_min: int = 60,         # 藍字最低飽和度
-    blue_v_min: int = 120,        # 藍字最低亮度
+    blue_v_min: int = 90,        # 藍字最低亮度
     min_area: int = 30,
     morph_kernel: int = 3,
-    morph_close_iter: int = 2,
+    morph_close_iter: int = 1,
     auto_roi: bool = False,
     debug: bool = False,
     roi=None,
@@ -150,8 +150,8 @@ def preprocess2(
     mask_white = cv2.inRange(hsv, lower_white, upper_white)
 
     # ---- 2) 藍色高亮遮罩 --------------------------------------------------
-    lower_blue = np.array([90,  30,  90])   # H ↓ 10、S ↓ 30、V ↓ 30
-    upper_blue = np.array([140, 255, 255])  # H ↑ 10
+    lower_blue = np.array([blue_h_low, blue_s_min, blue_v_min])
+    upper_blue = np.array([blue_h_high, 255, 255])
     mask_blue  = cv2.inRange(hsv, lower_blue, upper_blue)
 
     # ---- 3) 兩遮罩 OR 合併 -------------------------------------------------
