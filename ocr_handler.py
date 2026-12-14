@@ -429,11 +429,18 @@ def installed_languages():
         return []
 
 
+def _word_rows(lines):
+    return [row for row in csv.DictReader(lines, delimiter="\t", quoting=csv.QUOTE_NONE)
+            if row.get("level") == "5" and (row.get("text") or "").strip()]
+
+
 def _word_confidence(lines):
+    return _mean_score(_word_rows(lines))
+
+
+def _mean_score(rows):
     scores = []
-    for row in csv.DictReader(lines, delimiter="\t", quoting=csv.QUOTE_NONE):
-        if row.get("level") != "5" or not (row.get("text") or "").strip():
-            continue
+    for row in rows:
         try:
             score = float(row.get("conf"))
         except (ValueError, TypeError):
@@ -443,11 +450,49 @@ def _word_confidence(lines):
     return sum(scores) / len(scores) if scores else None
 
 
+def _is_serif_i(tile):
+    """Require a narrow upright with matching top and bottom bars."""
+    if tile.ndim != 2 or tile.size == 0:
+        return False
+    ink = (tile < 128).astype(np.uint8)
+    boxes = cv2.connectedComponentsWithStats(ink)[2][1:]
+    tall = boxes[boxes[:, 3] >= .75 * len(tile)]
+    if len(tall) != 1:
+        return False
+    x, y, w, h, _ = tall[0]
+    if h < 12 or not .25 < w / h < .56 or x + w < .9 * tile.shape[1]:
+        return False
+    glyph = ink[y:y+h, x:x+w]
+    band = max(1, h // 6)
+    center = glyph[band:-band]
+    return (glyph[:band].sum(1).max() >= .85 * w
+            and glyph[-band:].sum(1).max() >= .85 * w
+            and center.sum(1).max() < .7 * w
+            and center[:, w // 2].all())
+
+
+def _restore_pronoun(text, img, rows):
+    # Use OCR coordinates only if the word stream and text align exactly.
+    tokens = list(re.finditer(r"\S+", text))
+    if [m.group() for m in tokens] != [row["text"] for row in rows]:
+        return text
+    for token, row in zip(tokens, rows):
+        if token.group() not in ('“T', '"T'):
+            continue
+        x, y, w, h = (int(row[key]) for key in ("left", "top", "width", "height"))
+        if _is_serif_i(img[y:y+h, x:x+w]):
+            text = text[:token.end()-1] + "I" + text[token.end():]
+    return text
+
+
+def _format_ocr(text, img, rows):
+    text = _restore_pronoun(text, img, rows)
+    return merge_lines(text)
+
+
 def ocr_image(img, psm=6, oem=3, lang="eng", with_confidence=False):
     """Keep plain text for callers that do not need word confidence."""
     cfg = f"--oem {oem} --psm {psm} -c preserve_interword_spaces=1"
-    if not with_confidence:
-        return merge_lines(pytesseract.image_to_string(img, lang=lang, config=cfg))
 
     # pytesseract 0.3.13 multi-output API cannot pass custom PSM/OEM options.
     pt = pytesseract.pytesseract
@@ -456,7 +501,9 @@ def ocr_image(img, psm=6, oem=3, lang="eng", with_confidence=False):
         pt.run_tesseract(source, base, "", lang, config=cfg)
         text = Path(base + ".txt").read_text(encoding="utf8")
         with open(base + ".tsv", encoding="utf8", newline="") as rows:
-            return merge_lines(text), _word_confidence(rows)
+            words = _word_rows(rows)
+        result = _format_ocr(text, img, words)
+        return (result, _mean_score(words)) if with_confidence else result
 
 
 def merge_lines(text: str) -> str:
