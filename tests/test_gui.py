@@ -22,7 +22,7 @@ class WindowTests(unittest.TestCase):
             stub = patch.object(gui.keyboard, name)
             stub.start()
             self.addCleanup(stub.stop)
-        self.win = gui.MainWindow({"standard": ocr.preprocess}, lambda img: "")
+        self.win = gui.MainWindow({"standard": ocr.preprocess, "subtitle": ocr.preprocess2, "game": ocr.preprocess3}, lambda img: "")
         self.win._last_capture_path = Path("test2.png")
         self.addCleanup(self.win.close)
 
@@ -92,3 +92,19 @@ class WindowTests(unittest.TestCase):
             w._dispatch_update()
         self.wait_until(lambda: w._preview_thread is None)
         self.assertEqual(values, [120, 180])
+
+    def test_mode_controls_and_white_thresholds(self):
+        w = self.win
+        w.cbo_preprocess.setCurrentText("subtitle")
+        self.assertEqual(w.spin_val_min.value(), 160)
+        w.spin_val_min.setValue(175)
+        params = w._filter_preprocess_params(ocr.preprocess2, w._collect_preprocess_params())
+        self.assertEqual(params["val_min_white"], 175)
+        self.assertEqual(params["sat_max_white"], 70)
+        self.assertEqual(params["blue_h_high"], 130)
+        self.assertTrue(w.spin_clahe_clip.isHidden())
+        w.cbo_preprocess.setCurrentText("game")
+        self.assertTrue(w.spin_sat_max.isHidden())
+        self.assertFalse(w.spin_clahe_clip.isHidden())
+        w.cbo_preprocess.setCurrentText("standard")
+        self.assertEqual(w.spin_val_min.value(), 120)

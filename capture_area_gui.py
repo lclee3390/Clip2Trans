@@ -6,7 +6,7 @@ from pathlib import Path
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QPushButton, QVBoxLayout,
     QLabel, QTextEdit, QSplitter, QComboBox, QCheckBox, QHBoxLayout, QFrame,
-    QSpinBox, QDoubleSpinBox, QFormLayout, QInputDialog, QLineEdit
+    QSpinBox, QDoubleSpinBox, QFormLayout, QInputDialog, QLineEdit, QScrollArea
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QObject, QThread
 from PyQt5.QtGui import QFont, QPainter, QPen, QColor, QPalette, QImage, QPixmap
@@ -310,7 +310,10 @@ class MainWindow(QWidget):
 
         # ---- 外層：左右分割 ----
         outer_split = QSplitter(Qt.Horizontal)
-        outer_split.addWidget(left)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(left)
+        outer_split.addWidget(scroll)
         outer_split.addWidget(right_split)
         outer_split.setStretchFactor(0, 0)
         outer_split.setStretchFactor(1, 1)
@@ -491,28 +494,23 @@ class MainWindow(QWidget):
 
         last_name = self._presets.get("last", "default")
         preset = self._presets["presets"].get(last_name, self._presets["presets"]["default"])
-        self.spin_sat_max.setValue(int(preset.get("sat_max", 70)))
-        self.spin_val_min.setValue(int(preset.get("val_min", 120)))
-        self.spin_min_area.setValue(int(preset.get("min_area", 30)))
-        self.chk_auto_roi.setChecked(bool(preset.get("auto_roi", False)))
-        preset_preprocess = preset.get("preprocess_key")
-        if preset_preprocess in self._preprocess_fns:
-            self.cbo_preprocess.setCurrentText(preset_preprocess)
-        self.spin_psm.setValue(int(preset.get("psm", 6)))
-        self.spin_oem.setValue(int(preset.get("oem", 3)))
-        self.txt_lang.setText(str(preset.get("lang", "eng")))
-        self.spin_roi_start.setValue(int(preset.get("roi_start", 35)))
-        self.spin_roi_end.setValue(int(preset.get("roi_end", 95)))
-        self.spin_roi_band.setValue(int(preset.get("roi_band", 22)))
-        self.spin_clahe_clip.setValue(float(preset.get("clahe_clip", 3.0)))
-        self.spin_clahe_grid.setValue(int(preset.get("clahe_grid", 8)))
-        self.spin_morph_kernel.setValue(int(preset.get("morph_kernel", 3)))
-        self.spin_morph_close_iter.setValue(int(preset.get("morph_close_iter", 2)))
-        self.spin_morph_dilate_iter.setValue(int(preset.get("morph_dilate_iter", 1)))
+        self._blue_fields = {}
+        for key, label, upper, value in (
+            ("blue_h_low", "藍色色相下限", 179, 100),
+            ("blue_h_high", "藍色色相上限", 179, 130),
+            ("blue_s_min", "藍色飽和度下限", 255, 60),
+            ("blue_v_min", "藍色亮度下限", 255, 120),
+        ):
+            field = QSpinBox()
+            field.setRange(0, upper)
+            field.setValue(value)
+            self._blue_fields[key] = (label, field)
 
         form.addRow("預處理模式", self.cbo_preprocess)
         form.addRow("飽和度上限", self.spin_sat_max)
         form.addRow("亮度下限", self.spin_val_min)
+        for label, field in self._blue_fields.values():
+            form.addRow(label, field)
         form.addRow("最小面積", self.spin_min_area)
         form.addRow("PSM", self.spin_psm)
         form.addRow("OEM", self.spin_oem)
@@ -540,21 +538,20 @@ class MainWindow(QWidget):
         preset_row.addWidget(self.cbo_preset, stretch=1)
         preset_row.addWidget(btn_save_preset)
 
-        self.cbo_preprocess.currentIndexChanged.connect(self._on_params_changed)
-        self.spin_sat_max.valueChanged.connect(self._on_params_changed)
-        self.spin_val_min.valueChanged.connect(self._on_params_changed)
-        self.spin_min_area.valueChanged.connect(self._on_params_changed)
-        self.spin_psm.valueChanged.connect(self._on_params_changed)
-        self.spin_oem.valueChanged.connect(self._on_params_changed)
+        self._form = form
+        self._mode_fields = {
+            key: getattr(self, "spin_" + key) for key in (
+                "sat_max", "val_min", "min_area", "clahe_clip", "clahe_grid",
+                "morph_kernel", "morph_close_iter", "morph_dilate_iter",
+            )
+        }
+        self._mode_fields.update({k: f for k, (_, f) in self._blue_fields.items()})
+        self._load_controls(preset)
+        self.cbo_preprocess.currentIndexChanged.connect(self._mode_changed)
+        for field in (*self._mode_fields.values(), self.spin_psm, self.spin_oem,
+                      self.spin_roi_start, self.spin_roi_end, self.spin_roi_band):
+            field.valueChanged.connect(self._on_params_changed)
         self.txt_lang.textChanged.connect(self._on_params_changed)
-        self.spin_roi_start.valueChanged.connect(self._on_params_changed)
-        self.spin_roi_end.valueChanged.connect(self._on_params_changed)
-        self.spin_roi_band.valueChanged.connect(self._on_params_changed)
-        self.spin_clahe_clip.valueChanged.connect(self._on_params_changed)
-        self.spin_clahe_grid.valueChanged.connect(self._on_params_changed)
-        self.spin_morph_kernel.valueChanged.connect(self._on_params_changed)
-        self.spin_morph_close_iter.valueChanged.connect(self._on_params_changed)
-        self.spin_morph_dilate_iter.valueChanged.connect(self._on_params_changed)
         self.chk_auto_roi.stateChanged.connect(self._on_params_changed)
 
         lay.addLayout(form)
@@ -567,12 +564,33 @@ class MainWindow(QWidget):
         preset = self._presets["presets"].get(name)
         if not preset:
             return
-        preset_preprocess = preset.get("preprocess_key")
-        if preset_preprocess in self._preprocess_fns:
-            self.cbo_preprocess.setCurrentText(preset_preprocess)
-        self.spin_sat_max.setValue(int(preset.get("sat_max", 70)))
-        self.spin_val_min.setValue(int(preset.get("val_min", 120)))
-        self.spin_min_area.setValue(int(preset.get("min_area", 30)))
+        self._load_controls(preset)
+        self._presets["last"] = name
+        self._save_presets()
+        self._on_params_changed()
+
+    def _mode_changed(self):
+        self._configure_mode({})
+        self._on_params_changed()
+
+    @staticmethod
+    def _mode_key(key, signature):
+        if key in ("sat_max", "val_min") and key + "_white" in signature:
+            return key + "_white"
+        return key
+
+    def _configure_mode(self, preset):
+        signature = inspect.signature(self._get_current_preprocess_fn()).parameters
+        for key, field in self._mode_fields.items():
+            param = signature.get(self._mode_key(key, signature))
+            field.setVisible(param is not None)
+            self._form.labelForField(field).setVisible(param is not None)
+            if param and param.default is not inspect.Parameter.empty:
+                field.setValue(preset.get(key, param.default))
+
+    def _load_controls(self, preset):
+        self.cbo_preprocess.setCurrentText(preset.get("preprocess_key", ""))
+        self._configure_mode(preset)
         self.chk_auto_roi.setChecked(bool(preset.get("auto_roi", False)))
         self.spin_psm.setValue(int(preset.get("psm", 6)))
         self.spin_oem.setValue(int(preset.get("oem", 3)))
@@ -580,14 +598,6 @@ class MainWindow(QWidget):
         self.spin_roi_start.setValue(int(preset.get("roi_start", 35)))
         self.spin_roi_end.setValue(int(preset.get("roi_end", 95)))
         self.spin_roi_band.setValue(int(preset.get("roi_band", 22)))
-        self.spin_clahe_clip.setValue(float(preset.get("clahe_clip", 3.0)))
-        self.spin_clahe_grid.setValue(int(preset.get("clahe_grid", 8)))
-        self.spin_morph_kernel.setValue(int(preset.get("morph_kernel", 3)))
-        self.spin_morph_close_iter.setValue(int(preset.get("morph_close_iter", 2)))
-        self.spin_morph_dilate_iter.setValue(int(preset.get("morph_dilate_iter", 1)))
-        self._presets["last"] = name
-        self._save_presets()
-        self._on_params_changed()
 
     def _save_preset_dialog(self):
         name, ok = QInputDialog.getText(self, "儲存預設", "請輸入預設名稱：")
@@ -684,20 +694,16 @@ class MainWindow(QWidget):
         return self._preprocess_fns.get(key, next(iter(self._preprocess_fns.values())))
 
     def _filter_preprocess_params(self, preprocess_fn, params: dict) -> dict:
-        return self._filter_fn_params(preprocess_fn, params)
+        signature = inspect.signature(preprocess_fn).parameters
+        mapped = {self._mode_key(k, signature): v for k, v in params.items()}
+        return self._filter_fn_params(preprocess_fn, mapped)
 
     def _collect_preprocess_params(self) -> dict:
         return {
-            "sat_max": int(self.spin_sat_max.value()),
-            "val_min": int(self.spin_val_min.value()),
-            "min_area": int(self.spin_min_area.value()),
-            "auto_roi": bool(self.chk_auto_roi.isChecked()),
-            "preprocess_key": self.cbo_preprocess.currentData() or self.cbo_preprocess.currentText(),
-            "clahe_clip": float(self.spin_clahe_clip.value()),
-            "clahe_grid": int(self.spin_clahe_grid.value()),
-            "morph_kernel": int(self.spin_morph_kernel.value()),
-            "morph_close_iter": int(self.spin_morph_close_iter.value()),
-            "morph_dilate_iter": int(self.spin_morph_dilate_iter.value()),
+            **{key: field.value() for key, field in self._mode_fields.items()
+               if not field.isHidden()},
+            "auto_roi": self.chk_auto_roi.isChecked(),
+            "preprocess_key": self.cbo_preprocess.currentData(),
         }
 
     def _collect_preset_params(self) -> dict:
