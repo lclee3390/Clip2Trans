@@ -92,11 +92,29 @@ def _read_region(img_path, roi, auto_roi):
     return img[y:y + h, x:x + w]
 
 
-def _suppress_book_icons(mask, hsv):
-    """Remove paired bright pages with a shaded central fold before OCR."""
+def _suppress_advance_arrows(mask, paper, stats):
+    """The silver advance marker tapers from a tall left edge to a centered tip."""
+    width, height, area = stats[:, 2:].T
+    candidates = ((height >= 16) & (width >= 14) & (width <= 1.25 * height)
+                  & (width >= .45 * height) & (area >= .57 * width * height)
+                  & (area <= .79 * width * height))
+    for x, y, w, h, _ in stats[candidates].tolist():
+        tile = paper[y:y+h, x:x+w]
+        profile = cv2.resize(tile, (5, 1), interpolation=cv2.INTER_AREA)[0].astype(int)
+        if profile[0] < 230 or profile[-1] > 130 or np.any(np.diff(profile) > -10):
+            continue
+        # Keep ordinary chevrons, solid rectangles and off-centre wedges.
+        tip = np.flatnonzero(tile[:, -max(1, w // 8):].any(axis=1))
+        if tip.size and abs(tip.mean() / h - .5) < .12:
+            mask[y:y+h, x:x+w] = 0
+
+
+def _suppress_game_icons(mask, hsv):
+    """Remove advance arrows and paired pages with a shaded fold before OCR."""
     # Use a stable threshold here even when the OCR mask merges the pages.
     paper = cv2.inRange(hsv, (0, 0, 160), (180, 70, 255))
     stats = cv2.connectedComponentsWithStats(paper, connectivity=8)[2][1:]
+    _suppress_advance_arrows(mask, paper, stats)
     widths, heights, areas = stats[:, 2:].T
     plausible = ((heights >= 14) & (widths >= .30 * heights)
                  & (widths <= .55 * heights)
@@ -172,7 +190,7 @@ def preprocess(
             mask[labels == i] = 0
 
     # ── 4. 翻色：黑字白底 (Tesseract 預設偏好) ────────────────
-    _suppress_book_icons(mask, hsv)
+    _suppress_game_icons(mask, hsv)
     processed = cv2.bitwise_not(mask)
 
     processed = _scale_image(processed, scale)
@@ -232,7 +250,7 @@ def preprocess2(
     
 
     # ---- 6) 翻色：黑字白底 --------------------------------------------------
-    _suppress_book_icons(mask, hsv)
+    _suppress_game_icons(mask, hsv)
     processed = cv2.bitwise_not(mask)
 
     processed = _scale_image(processed, scale)
@@ -303,7 +321,7 @@ def preprocess3(
             mask[labimg == i] = 0
 
     # 6) 轉黑字白底 + 放大到近 300DPI
-    _suppress_book_icons(mask, hsv)
+    _suppress_game_icons(mask, hsv)
     bin_img = _scale_image(cv2.bitwise_not(mask), scale)
 
     if debug:

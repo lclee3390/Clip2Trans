@@ -14,7 +14,7 @@ class BookIconTests(unittest.TestCase):
             x, y, right, bottom = box
             for fn in (ocr.preprocess, ocr.preprocess2, ocr.preprocess3):
                 with self.subTest(path=path, mode=fn.__name__):
-                    with patch.object(ocr, "_suppress_book_icons"):
+                    with patch.object(ocr, "_suppress_game_icons"):
                         before = fn(path, scale=1)
                     self.assertTrue(np.any(before[y:bottom, x:right] == 0))
                     before[y:bottom, x:right] = 255
@@ -29,7 +29,7 @@ class BookIconTests(unittest.TestCase):
             canvas[10:10+h, 10:10+w] = icon
             cv2.putText(canvas, "MS", (170, 110), cv2.FONT_HERSHEY_SIMPLEX, 2, (255,)*3, 4)
             with patch.object(ocr, "_read_region", return_value=canvas):
-                with patch.object(ocr, "_suppress_book_icons"):
+                with patch.object(ocr, "_suppress_game_icons"):
                     original = ocr.preprocess2("synthetic", scale=1)
                 result = ocr.preprocess2("synthetic", scale=1)
             self.assertTrue(np.all(result[:, :150] == 255))
@@ -41,7 +41,7 @@ class BookIconTests(unittest.TestCase):
         image[10:50, 10:26] = 230
         image[10:50, 34:50] = 230
         mask = np.full(image.shape[:2], 255, np.uint8)
-        ocr._suppress_book_icons(mask, cv2.cvtColor(image, cv2.COLOR_BGR2HSV))
+        ocr._suppress_game_icons(mask, cv2.cvtColor(image, cv2.COLOR_BGR2HSV))
         self.assertTrue(np.all(mask == 255))
 
     def test_tesseract_reads_subtitle_without_extra_word(self):
