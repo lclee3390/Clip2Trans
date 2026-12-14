@@ -27,6 +27,7 @@ def _prepare(fn, path, params, roi):
 
 
 class OcrTranslateWorker(QObject):
+    done = pyqtSignal()
     finished = pyqtSignal(str, str)
     error = pyqtSignal(str)
     preview = pyqtSignal(object, object)
@@ -60,7 +61,6 @@ class OcrTranslateWorker(QObject):
                         roi = self.detect_roi_fn(str(self.img_path), **self.roi_params)
                     processed = _prepare(self.preprocess_fn, self.img_path, self.preprocess_params, roi)
                     if self._cancelled:
-                        self.finished.emit("", "")
                         return
                     self.preview.emit(processed, roi)
                     ocr_text = self.ocr_fn(processed, **self.ocr_params).strip()
@@ -71,7 +71,6 @@ class OcrTranslateWorker(QObject):
                 roi = None
 
             if self._cancelled:
-                self.finished.emit("", "")
                 return
 
             if not ocr_text.strip() or ocr_text.startswith("[OCR 錯誤]") or self.only_ocr:
@@ -84,9 +83,13 @@ class OcrTranslateWorker(QObject):
                     cache=self.cache,
                     registry=self.registry,
                 )
+            if self._cancelled:
+                return
             self.finished.emit(ocr_text, trans_text)
         except Exception as e:
             self.error.emit(str(e))
+        finally:
+            self.done.emit()
 
 
 # ------------------ 預處理預覽 worker ------------------
@@ -111,9 +114,10 @@ class PreprocessPreviewWorker(QObject):
                 roi = self.detect_roi_fn(str(self.img_path), **self.roi_params)
             processed = _prepare(self.preprocess_fn, self.img_path, self.preprocess_params, roi)
             self.preview.emit(processed, roi)
-            self.finished.emit()
         except Exception as e:
             self.error.emit(str(e))
+        finally:
+            self.finished.emit()
 
 
 # ------------------ 半透明選取框 ------------------
@@ -166,7 +170,8 @@ class MainWindow(QWidget):
 
         # ---- 熱鍵 ----
         hotkey_cut = 'alt+.'
-        keyboard.add_hotkey(hotkey_cut, lambda: QTimer.singleShot(0, self.capture_and_translate))
+        self._closing = False
+        self._hotkey = keyboard.add_hotkey(hotkey_cut, lambda: QTimer.singleShot(0, self.capture_and_translate))
         print(f"[Hotkey] 按 {hotkey_cut} 來截圖+OCR+翻譯")
 
         # ---- 子選取框 ----
@@ -611,12 +616,12 @@ class MainWindow(QWidget):
             self._preview_timer.start(0)
 
     def _run_debug_reocr(self):
-        if self._busy or not self._last_capture_path:
+        if self._closing or self._busy or not self._last_capture_path:
             return
         self.reocr()
 
     def _run_preview_update(self):
-        if self._busy or not self._last_capture_path:
+        if self._closing or self._busy or not self._last_capture_path:
             return
         preprocess_fn = self._get_current_preprocess_fn()
         params = self._collect_preprocess_params()
@@ -631,12 +636,8 @@ class MainWindow(QWidget):
         )
 
     def _start_preview_worker(self, preprocess_fn, img_path: Path, preprocess_params: dict, roi_params: dict, auto_roi_enabled: bool):
-        if self._preview_thread:
-            try:
-                if self._preview_thread.isRunning():
-                    return
-            except RuntimeError:
-                self._preview_thread = None
+        if self._preview_thread is not None:
+            return
         self._preview_thread = QThread()
         self._preview_worker = PreprocessPreviewWorker(
             preprocess_fn=preprocess_fn,
@@ -659,6 +660,8 @@ class MainWindow(QWidget):
     def _clear_preview_thread(self):
         self._preview_thread = None
         self._preview_worker = None
+        if self._closing:
+            self.close()
 
     def _get_current_preprocess_fn(self):
         key = self.cbo_preprocess.currentData() or self.cbo_preprocess.currentText()
@@ -761,7 +764,7 @@ class MainWindow(QWidget):
 
     # -------- 核心流程：截圖 → OCR → 翻譯 --------
     def capture_and_translate(self):
-        if self._busy:
+        if self._closing or self._busy:
             return
         self._set_busy(True)
         self.lbl_loading.show()
@@ -824,7 +827,7 @@ class MainWindow(QWidget):
             return f"[OCR 錯誤] {e}"
 
     def retranslate(self):
-        if self._busy:
+        if self._closing or self._busy:
             return
         if self.chk_only_ocr.isChecked():
             self.txt_trans.setPlainText("（已啟用只做 OCR）")
@@ -840,7 +843,7 @@ class MainWindow(QWidget):
                 self.lbl_loading.hide()
 
     def reocr(self):
-        if self._busy or not self._last_capture_path:
+        if self._closing or self._busy or not self._last_capture_path:
             return
         self._set_busy(True)
         self.lbl_loading.show()
@@ -889,8 +892,9 @@ class MainWindow(QWidget):
         self._worker.finished.connect(self._on_worker_finished)
         self._worker.error.connect(self._on_worker_error)
         self._worker.preview.connect(self._set_processed_preview)
-        self._worker.finished.connect(self._worker_thread.quit)
-        self._worker.finished.connect(self._worker.deleteLater)
+        self._worker.done.connect(self._worker_thread.quit)
+        self._worker_thread.finished.connect(self._worker.deleteLater)
+        self._worker_thread.finished.connect(self._finish_worker)
         self._worker_thread.finished.connect(self._worker_thread.deleteLater)
         self._worker_thread.start()
 
@@ -901,9 +905,6 @@ class MainWindow(QWidget):
         self.lbl_loading.setText("已取消，正在收尾...")
 
     def _on_worker_finished(self, ocr_text: str, trans_text: str):
-        if not ocr_text and not trans_text and self._busy:
-            self._finish_worker()
-            return
         self.txt_ocr.setPlainText(ocr_text)
         if ocr_text.startswith("[OCR 錯誤]"):
             self.txt_trans.setPlainText("OCR 失敗，請按「重新 OCR」再試一次。")
@@ -922,16 +923,18 @@ class MainWindow(QWidget):
                 f.write("[Translation]\n")
                 f.write(trans_text + "\n\n")
             print(f"已將 OCR 與翻譯內容追加到 {log_file}")
-        self._finish_worker()
 
     def _on_worker_error(self, msg: str):
         self.txt_trans.setPlainText(f"[處理失敗] {msg}")
-        self._finish_worker()
 
     def _finish_worker(self):
+        self._worker = None
+        self._worker_thread = None
         self.lbl_loading.setText("處理中，請稍候...")
         self.lbl_loading.hide()
         self._set_busy(False)
+        if self._closing:
+            self.close()
 
     def apply_theme(self, mode: str):
         app = QApplication.instance()
@@ -975,10 +978,16 @@ class MainWindow(QWidget):
             app.setStyleSheet("")
 
     def closeEvent(self, event):
-        try:
-            keyboard.unhook_all_hotkeys()
-        except Exception:
-            pass
+        self._closing = True
+        self._debug_timer.stop()
+        self._preview_timer.stop()
+        if self._worker_thread is not None or self._preview_thread is not None:
+            event.ignore()
+            self.cancel_work()
+            self.setEnabled(False)
+            return
+        keyboard.remove_hotkey(self._hotkey)
+        self.selector.close()
         return super().closeEvent(event)
 
 

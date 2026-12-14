@@ -1,0 +1,64 @@
+import os
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+from PyQt5.QtWidgets import QApplication
+from PyQt5.QtTest import QTest
+
+import capture_area_gui as gui
+import ocr_handler as ocr
+
+
+class WindowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        for name in ("add_hotkey", "remove_hotkey"):
+            stub = patch.object(gui.keyboard, name)
+            stub.start()
+            self.addCleanup(stub.stop)
+        self.win = gui.MainWindow({"standard": ocr.preprocess}, lambda img: "")
+        self.win._last_capture_path = Path("test2.png")
+        self.addCleanup(self.win.close)
+
+    def wait_until(self, condition):
+        deadline = time.monotonic() + 5
+        while not condition() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        self.assertTrue(condition())
+
+    def test_preview_recovery(self):
+        w = self.win
+        def fail(path):
+            raise ValueError("bad image")
+        w._start_preview_worker(fail, w._last_capture_path, {}, {}, False)
+        self.wait_until(lambda: w._preview_thread is None)
+        self.assertIn("bad image", w.txt_trans.toPlainText())
+        w._run_preview_update()
+        self.wait_until(lambda: w._preview_thread is None)
+        self.assertIsNotNone(w._processed_pixmap)
+
+    def test_close_during_work(self):
+        w = self.win
+        w.show()
+        w._run_preview_update()
+        w.reocr()
+        w.close()
+        self.wait_until(lambda: not w.isVisible())
+        self.assertIsNone(w._worker_thread)
+        self.assertIsNone(w._preview_thread)
+        self.assertFalse(w.selector.isVisible())
+
+    def test_translation_error_releases_worker(self):
+        w = self.win
+        w.txt_ocr.setPlainText("hello")
+        with patch.object(gui, "translate_text", side_effect=RuntimeError("offline")):
+            w.retranslate()
+            self.wait_until(lambda: not w._busy)
+        self.assertIn("offline", w.txt_trans.toPlainText())
+        self.assertIsNone(w._worker_thread)
