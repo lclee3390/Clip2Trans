@@ -1,5 +1,5 @@
 import inspect
-import json
+from ocr_presets import load_presets, save_presets
 import time
 from pathlib import Path
 
@@ -261,8 +261,7 @@ class MainWindow(QWidget):
         self._processed_pixmap = None
         self._last_roi = None
         self._presets_path = Path.cwd() / "ocr_presets.json"
-        default_preprocess_key = next(iter(self._preprocess_fns.keys()))
-        self._presets = self._load_presets(default_preprocess_key)
+        self._presets = load_presets(self._presets_path, self._preprocess_fns)
         self._update_pending = False
         self._revision = 0
         self._preview_timer = QTimer(self)
@@ -374,47 +373,11 @@ class MainWindow(QWidget):
                 return params
         return {k: v for k, v in params.items() if k in sig.parameters}
 
-    def _load_presets(self, default_preprocess_key: str) -> dict:
-        default = {
-            "presets": {
-                "default": {
-                    "sat_max": 70,
-                    "val_min": 120,
-                    "min_area": 30,
-                    "auto_roi": False,
-                    "preprocess_key": default_preprocess_key,
-                    "psm": 6,
-                    "oem": 3,
-                    "lang": "eng",
-                    "roi_start": 35,
-                    "roi_end": 95,
-                    "roi_band": 22,
-                    "clahe_clip": 3.0,
-                    "clahe_grid": 8,
-                    "morph_kernel": 3,
-                    "morph_close_iter": 2,
-                    "morph_dilate_iter": 1,
-                }
-            },
-            "last": "default",
-        }
-        if not self._presets_path.exists():
-            return default
-        try:
-            with self._presets_path.open("r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            return default
-        presets = data.get("presets", {})
-        if not isinstance(presets, dict) or not presets:
-            return default
-        data.setdefault("last", "default")
-        data.setdefault("presets", default["presets"])
-        return data
-
     def _save_presets(self):
-        with self._presets_path.open("w", encoding="utf-8") as f:
-            json.dump(self._presets, f, ensure_ascii=False, indent=2)
+        try:
+            save_presets(self._presets_path, self._presets)
+        except OSError as exc:
+            self.txt_trans.setPlainText(f"無法儲存 OCR 預設 {exc}")
 
     def _build_params_card(self) -> QFrame:
         card = QFrame()
@@ -712,7 +675,7 @@ class MainWindow(QWidget):
         params.update({
             "psm": int(self.spin_psm.value()),
             "oem": int(self.spin_oem.value()),
-            "lang": (self.txt_lang.text() or "eng").strip(),
+            "lang": self.txt_lang.text().strip() or "eng",
             "roi_start": int(self.spin_roi_start.value()),
             "roi_end": int(self.spin_roi_end.value()),
             "roi_band": int(self.spin_roi_band.value()),
@@ -720,7 +683,7 @@ class MainWindow(QWidget):
         return params
 
     def _collect_ocr_params(self) -> dict:
-        lang = (self.txt_lang.text() or "eng").strip()
+        lang = self.txt_lang.text().strip() or "eng"
         return {
             "psm": int(self.spin_psm.value()),
             "oem": int(self.spin_oem.value()),

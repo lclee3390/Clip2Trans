@@ -1,5 +1,6 @@
 import os
 import time
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -22,6 +23,11 @@ class WindowTests(unittest.TestCase):
             stub = patch.object(gui.keyboard, name)
             stub.start()
             self.addCleanup(stub.stop)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        cwd = patch.object(Path, "cwd", return_value=Path(temp.name))
+        cwd.start()
+        self.addCleanup(cwd.stop)
         self.win = gui.MainWindow({"standard": ocr.preprocess, "subtitle": ocr.preprocess2, "game": ocr.preprocess3}, lambda img: "")
         self.win._last_capture_path = Path("test2.png")
         self.addCleanup(self.win.close)
@@ -108,3 +114,20 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(w.spin_clahe_clip.isHidden())
         w.cbo_preprocess.setCurrentText("standard")
         self.assertEqual(w.spin_val_min.value(), 120)
+
+    def test_bad_presets_and_round_trip(self):
+        w = self.win
+        path = w._presets_path
+        for text in ("{", "[]", '{"presets": {"bad": []}, "last": {}}'):
+            path.write_text(text)
+            self.assertEqual(gui.load_presets(path, w._preprocess_fns)["last"], "default")
+        gui.save_presets(path, {"last": "custom", "presets": {"custom": {
+            "preprocess_key": "subtitle", "val_min": "bad", "blue_h_low": 87,
+            "roi_start": 80, "roi_end": 10, "psm": None,
+        }}})
+        data = gui.load_presets(path, w._preprocess_fns)
+        self.assertIn("default", data["presets"])
+        w._load_controls(data["presets"][data["last"]])
+        self.assertEqual(w.spin_val_min.value(), 160)
+        self.assertEqual(w.spin_roi_start.value(), 35)
+        self.assertEqual(w._collect_preset_params()["blue_h_low"], 87)
