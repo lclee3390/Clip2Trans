@@ -1,5 +1,6 @@
 
 import csv
+from choice_badges import restore_choices
 import cv2
 import numpy as np
 import pytesseract
@@ -487,7 +488,7 @@ def _restore_pronoun(text, img, rows):
 
 def _format_ocr(text, img, rows):
     text = _restore_pronoun(text, img, rows)
-    return merge_lines(text)
+    return merge_lines(restore_choices(text, img))
 
 
 def ocr_image(img, psm=6, oem=3, lang="eng", with_confidence=False):
@@ -514,8 +515,12 @@ def merge_lines(text: str) -> str:
 
     merged = []
     sentence_end = re.compile(r"""(?:[.!?…:;。！？][”’"'」』）)]*|["']|—”)$""")
-    for line in lines:
-        if not merged:
+    # Avoid treating an ordinary article as a badge without a following B.
+    options = {i for i, line in enumerate(lines) if re.match(r'^[A-D]\s+[“"]', line)}
+    if not {"A", "B"}.issubset({lines[i][0] for i in options}):
+        options.clear()
+    for index, line in enumerate(lines):
+        if not merged or index in options:
             merged.append(line)
             continue
 

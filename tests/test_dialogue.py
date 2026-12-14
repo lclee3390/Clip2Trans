@@ -11,6 +11,11 @@ class DialogueTests(unittest.TestCase):
         self.assertEqual(merge_lines("A “One!”\nB “Two!”"), "A “One!”\nB “Two!”")
         self.assertEqual(merge_lines("“So—”\n“Yes?”"), "“So—”\n“Yes?”")
 
+    def test_choices_following_a_comma(self):
+        text = "She replied,\nA “Not now.”\nB “Tomorrow.”"
+        self.assertEqual(merge_lines(text), text)
+        self.assertEqual(merge_lines("Pick\nA “red” one."), "Pick A “red” one.")
+
     def test_narration_before_quote(self):
         self.assertEqual(merge_lines("She said.“Hi.”"), "She said. “Hi.”")
 
