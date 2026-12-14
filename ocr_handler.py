@@ -1,4 +1,5 @@
 
+import csv
 import cv2
 import numpy as np
 import pytesseract
@@ -265,18 +266,35 @@ def preprocess3(
     return bin_img
 
 # ----------- OCR --------------------------------------------------------
-def ocr_image(
-            img: np.ndarray,
-            psm: int = 6,
-            oem: int = 3,
-            lang: str = "eng") -> str:
-    """
-    用 Tesseract 做 OCR，預設把整塊影像視為段落 (psm=6)。
-    若版面很零散可改 11 (sparse text)。
-    """
-    cfg = f'--oem {oem} --psm {psm} -l {lang} -c preserve_interword_spaces=1'
-    raw = pytesseract.image_to_string(img, config=cfg)
-    return merge_lines(raw)
+def _word_confidence(lines):
+    scores = []
+    for row in csv.DictReader(lines, delimiter="\t", quoting=csv.QUOTE_NONE):
+        if row.get("level") != "5" or not (row.get("text") or "").strip():
+            continue
+        try:
+            score = float(row.get("conf"))
+        except (ValueError, TypeError):
+            continue
+        if 0 <= score <= 100:
+            scores.append(score)
+    return sum(scores) / len(scores) if scores else None
+
+
+def ocr_image(img, psm=6, oem=3, lang="eng", with_confidence=False):
+    """Keep plain text for callers that do not need word confidence."""
+    cfg = f"--oem {oem} --psm {psm} -c preserve_interword_spaces=1"
+    if not with_confidence:
+        return merge_lines(pytesseract.image_to_string(img, lang=lang, config=cfg))
+
+    # pytesseract 0.3.13 multi-output API cannot pass custom PSM/OEM options.
+    pt = pytesseract.pytesseract
+    with pt.save(img) as (base, source):
+        cfg += " -c tessedit_create_txt=1 -c tessedit_create_tsv=1"
+        pt.run_tesseract(source, base, "", lang, config=cfg)
+        text = Path(base + ".txt").read_text(encoding="utf8")
+        with open(base + ".tsv", encoding="utf8", newline="") as rows:
+            return merge_lines(text), _word_confidence(rows)
+
 
 def merge_lines(text: str) -> str:
     """把 Tesseract 的逐行輸出合併成流暢段落"""

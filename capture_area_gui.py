@@ -199,7 +199,15 @@ class MainWindow(QWidget):
         self.txt_trans.setPlaceholderText("這裡會顯示翻譯結果...")
 
         right_split = QSplitter(Qt.Vertical)
-        right_split.addWidget(self.txt_ocr)
+        panel = QWidget()
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        self.lbl_confidence = QLabel("OCR 平均信心值 —")
+        self.lbl_confidence.setToolTip("Tesseract 各詞分數的平均值，僅供比較設定，並非正確率")
+        self.txt_ocr.textChanged.connect(lambda: self.lbl_confidence.setText("OCR 平均信心值 —"))
+        panel_layout.addWidget(self.lbl_confidence)
+        panel_layout.addWidget(self.txt_ocr)
+        right_split.addWidget(panel)
         right_split.addWidget(self.txt_trans)
         right_split.setStretchFactor(0, 1)
         right_split.setStretchFactor(1, 1)
@@ -747,6 +755,9 @@ class MainWindow(QWidget):
         params = self._collect_preprocess_params()
         preprocess_params = self._filter_preprocess_params(preprocess_fn, params)
         ocr_params = self._filter_fn_params(self.ocr_fn, self._collect_ocr_params())
+        if "with_confidence" in inspect.signature(self.ocr_fn).parameters:
+            ocr_params["with_confidence"] = True
+        self._is_retranslation = img_path is None
         roi_params = self._filter_fn_params(self._detect_roi_fn, self._collect_roi_params()) if self._detect_roi_fn else {}
         self._only_ocr_active = force_only_ocr or self.chk_only_ocr.isChecked()
         self._worker_thread = QThread()
@@ -781,8 +792,11 @@ class MainWindow(QWidget):
         self._worker.cancel()
         self.lbl_loading.setText("已取消，正在收尾...")
 
-    def _on_worker_finished(self, ocr_text: str, trans_text: str):
-        self.txt_ocr.setPlainText(ocr_text)
+    def _on_worker_finished(self, ocr_text: str, trans_text: str, confidence=None):
+        if not self._is_retranslation:
+            self.txt_ocr.setPlainText(ocr_text)
+            if confidence is not None:
+                self.lbl_confidence.setText(f"OCR 平均信心值 {confidence:.1f} / 100")
         if ocr_text.startswith("[OCR 錯誤]"):
             self.txt_trans.setPlainText("OCR 失敗，請按「重新 OCR」再試一次。")
         elif getattr(self, "_only_ocr_active", False):

@@ -22,3 +22,9 @@ class QualityTests(unittest.TestCase):
                 for scale in range(5):
                     factor = scale or 2
                     self.assertEqual(fn("test", scale=scale).shape, (64 * factor, 90 * factor))
+
+    def test_confidence_ignores_layout_empty_and_invalid_words(self):
+        header = "level\tconf\ttext\n"
+        rows = ["4\t90\tlayout", "5\t-1\tbad", "5\tNaN\tbad", "5\t88\t "]
+        self.assertIsNone(ocr._word_confidence([header, *rows]))
+        self.assertEqual(ocr._word_confidence([header, *rows, '5\t80.5\t"hi', "5\t0\tok"]), 40.25)

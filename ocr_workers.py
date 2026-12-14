@@ -18,7 +18,7 @@ def prepare_image(fn, path, params, detect_roi_fn=None, roi_params=None):
 
 class OcrTranslateWorker(QObject):
     done = pyqtSignal()
-    finished = pyqtSignal(str, str)
+    finished = pyqtSignal(str, str, object)
     error = pyqtSignal(str)
     preview = pyqtSignal(object, object)
 
@@ -42,6 +42,7 @@ class OcrTranslateWorker(QObject):
         self._cancelled = True
 
     def run(self):
+        confidence = None
         try:
             if self.ocr_text is None:
                 try:
@@ -52,7 +53,10 @@ class OcrTranslateWorker(QObject):
                     if self._cancelled:
                         return
                     self.preview.emit(processed, roi)
-                    ocr_text = self.ocr_fn(processed, **self.ocr_params).strip()
+                    result = self.ocr_fn(processed, **self.ocr_params)
+                    if isinstance(result, tuple):
+                        result, confidence = result
+                    ocr_text = result.strip()
                 except Exception as e:
                     ocr_text = f"[OCR 錯誤] {e}"
             else:
@@ -73,7 +77,7 @@ class OcrTranslateWorker(QObject):
                 )
             if self._cancelled:
                 return
-            self.finished.emit(ocr_text, trans_text)
+            self.finished.emit(ocr_text, trans_text, confidence)
         except Exception as e:
             self.error.emit(str(e))
         finally:
