@@ -60,6 +60,32 @@ class TransparentSelector(QWidget):
 
 
 # ------------------ 主視窗 A ------------------
+class PreviewPane(QWidget):
+    def __init__(self, title):
+        super().__init__()
+        self.title = title
+        self.image = None
+        self.setFixedHeight(200)
+
+    def display(self, image):
+        self.image = image
+        self.setVisible(image is not None)
+        self.update()
+
+    def paintEvent(self, event):
+        if self.image is None or self.image.isNull():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        area = self.rect().adjusted(0, 24, 0, 0)
+        painter.drawText(0, 0, self.width(), 24, Qt.AlignCenter, self.title)
+        size = self.image.size().scaled(area.size(), Qt.KeepAspectRatio)
+        target = self.rect()
+        target.setSize(size)
+        target.moveCenter(area.center())
+        painter.drawPixmap(target, self.image)
+
+
 class MainWindow(QWidget):
     def __init__(self, preprocess_fns, ocr_fn, detect_roi_fn=None):
         super().__init__()
@@ -147,10 +173,6 @@ class MainWindow(QWidget):
         self.chk_roi_preview = QCheckBox("顯示 ROI 預覽")
         self.chk_roi_preview.setChecked(True)
 
-        self.preview = QLabel("(擷取結果縮圖)")
-        self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumHeight(220)
-        self.preview.setVisible(False)
         self.chk_preview.toggled.connect(self._update_preview)
         self.chk_processed_preview.toggled.connect(self._update_preview)
         self.chk_roi_preview.toggled.connect(self._update_preview)
@@ -172,11 +194,13 @@ class MainWindow(QWidget):
         # 卡片框
         self.preview_card = QFrame()
         self.preview_card.setObjectName("previewCard")
-        pv_lay = QVBoxLayout(self.preview_card)
-        pv_lay.setContentsMargins(12, 12, 12, 12)
-        pv_lay.addWidget(self.preview)
-        
-
+        pv_lay = QHBoxLayout(self.preview_card)
+        pv_lay.setContentsMargins(0, 0, 0, 0)
+        self.original_preview = PreviewPane("原始截圖")
+        self.processed_preview = PreviewPane("OCR 輸入")
+        pv_lay.addWidget(self.original_preview, 1)
+        pv_lay.addWidget(self.processed_preview, 1)
+        self.preview_card.hide()
 
         # 左欄布局
         left = QWidget()
@@ -186,7 +210,6 @@ class MainWindow(QWidget):
         left_lay.addWidget(self.chk_preview)
         left_lay.addWidget(self.chk_processed_preview)
         left_lay.addWidget(self.chk_roi_preview)
-        left_lay.addWidget(self.preview_card)
         left_lay.addWidget(self._build_params_card())
         left_lay.addStretch(1)
         
@@ -244,6 +267,7 @@ class MainWindow(QWidget):
         root.setContentsMargins(8, 8, 8, 8)
         # root.setSpacing(6)
         root.addLayout(top_bar)
+        root.addWidget(self.preview_card)
         root.addWidget(outer_split, stretch=1)
         root.addWidget(self.lbl_loading)
 
@@ -616,14 +640,9 @@ class MainWindow(QWidget):
     def _update_preview(self):
         show_processed = self.chk_processed_preview.isChecked() and self._processed_pixmap is not None
         show_capture = self.chk_preview.isChecked() and self._last_capture_pixmap is not None
-        if show_processed:
-            self.preview.setPixmap(self._processed_pixmap)
-            self.preview.setVisible(True)
-        elif show_capture:
-            self.preview.setPixmap(self._build_capture_preview())
-            self.preview.setVisible(True)
-        else:
-            self.preview.setVisible(False)
+        self.original_preview.display(self._build_capture_preview() if show_capture else None)
+        self.processed_preview.display(self._processed_pixmap if show_processed else None)
+        self.preview_card.setVisible(show_capture or show_processed)
 
     def _build_capture_preview(self):
         if self._last_capture_pixmap is None:
@@ -657,7 +676,7 @@ class MainWindow(QWidget):
             qimg = QImage(processed.data, w, h, processed.strides[0], QImage.Format_Grayscale8).copy()
         else:
             h, w, _ = processed.shape
-            rgb = processed[:, :, ::-1]
+            rgb = processed[:, :, ::-1].copy()
             qimg = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format_RGB888).copy()
         pix = QPixmap.fromImage(qimg).scaled(520, 320, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         self._processed_pixmap = pix

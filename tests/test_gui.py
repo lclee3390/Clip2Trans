@@ -162,3 +162,21 @@ class WindowTests(unittest.TestCase):
             self.wait_until(lambda: not w._busy)
             self.assertEqual(w.txt_trans.toPlainText(), "three")
             self.assertEqual(api.call_count, 4)
+
+    def test_side_by_side_preview(self):
+        w = self.win
+        w.show()
+        w._last_capture_pixmap = gui.QPixmap("test4.png")
+        w._last_capture_size = (1132, 662)
+        w._set_processed_preview(ocr.preprocess2("test4.png"), (0, 250, 1132, 180))
+        w.chk_preview.setChecked(True)
+        w.chk_processed_preview.setChecked(True)
+        self.app.processEvents()
+        self.assertTrue(w.original_preview.isVisible())
+        self.assertTrue(w.processed_preview.isVisible())
+        self.assertLess(w.original_preview.geometry().right(), w.processed_preview.x())
+        w.chk_preview.setChecked(False)
+        self.assertTrue(w.original_preview.isHidden())
+        self.assertTrue(w.processed_preview.isVisible())
+        w.chk_processed_preview.setChecked(False)
+        self.assertTrue(w.preview_card.isHidden())
