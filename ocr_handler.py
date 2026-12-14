@@ -120,12 +120,30 @@ def _has_page_fold(value):
             and max(profile[3:6]) - fold < 65)
 
 
+def _suppress_autoplay(mask, hsv):
+    # A capture can cut off the bottom border of the gold status panel.
+    height, width = mask.shape
+    x0, y0 = width // 2, 3 * height // 4
+    gold = cv2.inRange(hsv[y0:, x0:], (15, 220, 215), (23, 255, 255))
+    for x, y, w, h, _ in cv2.connectedComponentsWithStats(gold)[2][1:].tolist():
+        if not (w >= 80 and 4 * h <= w <= 15 * h):
+            continue
+        panel = gold[y:y+h, x:x+w] > 0
+        border = max(2, h // 5)
+        if (panel[:border].mean(axis=1).max() > .95
+                and panel[:, :border].mean(axis=0).max() > .85
+                and panel[:, -border:].mean(axis=0).max() > .85
+                and panel.mean() < .65):
+            mask[y0+y:y0+y+h, x0+x:x0+x+w] = 0
+
+
 def _suppress_game_icons(mask, hsv):
     """Remove advance arrows and paired pages with a shaded fold before OCR."""
     # Use a stable threshold here even when the OCR mask merges the pages.
     paper = cv2.inRange(hsv, (0, 0, 160), (180, 70, 255))
     stats = cv2.connectedComponentsWithStats(paper, connectivity=8)[2][1:]
     _suppress_advance_arrows(mask, paper, stats)
+    _suppress_autoplay(mask, hsv)
     widths, heights, areas = stats[:, 2:].T
     # Mid-turn, both leaves form one component. Its lower edge dips in the
     # middle, while the top is indented or occupied by a narrow turning page.

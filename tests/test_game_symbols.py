@@ -34,3 +34,13 @@ class GameSymbolTests(unittest.TestCase):
         ocr._suppress_game_icons(paper, hsv)
         self.assertFalse(paper[:, :70].any())
         self.assertTrue(paper[15:57, 88:127].all())
+
+    def test_cropped_autoplay_panel_keeps_outside_text(self):
+        hsv = np.zeros((200, 400, 3), np.uint8)
+        cv2.rectangle(hsv, (244, 179), (390, 205), (19, 255, 255), 2)
+        mask = np.zeros(hsv.shape[:2], np.uint8)
+        cv2.putText(mask, "A", (260, 198), 0, .6, 255, 2)
+        cv2.putText(mask, "A", (40, 198), 0, .6, 255, 2)
+        ocr._suppress_autoplay(mask, hsv)
+        self.assertFalse(mask[:, 240:].any())
+        self.assertTrue(mask[:, :240].any())
