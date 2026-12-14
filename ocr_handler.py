@@ -10,15 +10,73 @@ import re
 # pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 
 # ----------- 影像預處理 -------------------------------------------------
-def preprocess(img_path: str,
+def detect_subtitle_roi(
+    img: np.ndarray,
+    search_start_ratio: float = 0.35,
+    search_end_ratio: float = 0.95,
+    band_ratio: float = 0.22,
+) -> tuple:
+    h, w = img.shape[:2]
+    if h < 60 or w < 60:
+        return None
+
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    k = max(15, (min(h, w) // 30) | 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, max(3, k // 2)))
+    blackhat = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel)
+    tophat = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kernel)
+    combined = cv2.addWeighted(blackhat, 1.0, tophat, 1.0, 0)
+
+    _, bw = cv2.threshold(combined, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    bw = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8), iterations=2)
+
+    row_energy = np.mean(bw, axis=1)
+    start = int(h * search_start_ratio)
+    end = int(h * search_end_ratio)
+    if start >= end:
+        return None
+    peak_row = start + int(np.argmax(row_energy[start:end]))
+    band_h = max(40, int(h * band_ratio))
+    y1 = max(0, peak_row - band_h // 2)
+    y2 = min(h, y1 + band_h)
+    return (0, y1, w, y2 - y1)
+
+
+def detect_subtitle_roi_path(
+    img_path: str,
+    search_start_ratio: float = 0.35,
+    search_end_ratio: float = 0.95,
+    band_ratio: float = 0.22,
+) -> tuple:
+    img = cv2.imread(img_path)
+    if img is None:
+        return None
+    return detect_subtitle_roi(
+        img,
+        search_start_ratio=search_start_ratio,
+        search_end_ratio=search_end_ratio,
+        band_ratio=band_ratio,
+    )
+
+
+def preprocess(
+            img_path: str,
             sat_max: int = 70,        # 允許的最大飽和度 (S)
             val_min: int = 120,       # 最低亮度門檻 (V)
             min_area: int = 30,       # 小於此面積的連通塊視為雜點
+            morph_kernel: int = 3,
+            morph_close_iter: int = 2,
+            auto_roi: bool = False,
             debug: bool = False) -> np.ndarray:
     """
     只保留「亮且低彩」的像素 (字幕本體)，回傳黑字白底二值圖
     """
     img = cv2.imread(img_path)
+    if auto_roi:
+        roi = detect_subtitle_roi(img)
+        if roi:
+            x, y, w, h = roi
+            img = img[y:y + h, x:x + w]
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
 
     # ── 1. 依 V 與 S 做顏色過濾 ─────────────────────────────
@@ -27,8 +85,9 @@ def preprocess(img_path: str,
     mask = cv2.inRange(hsv, lower, upper)         # 白底黑字
 
     # ── 2. 形態學閉運算：填補筆畫內洞、連接斷裂 ───────────
-    kernel = np.ones((3, 3), np.uint8)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
+    k = max(1, int(morph_kernel))
+    kernel = np.ones((k, k), np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=int(morph_close_iter))
 
     # ── 3. 去除極小雜點 (connected-components filter) ───────
     num, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -63,9 +122,17 @@ def preprocess2(
     blue_s_min: int = 60,         # 藍字最低飽和度
     blue_v_min: int = 120,        # 藍字最低亮度
     min_area: int = 30,
+    morph_kernel: int = 3,
+    morph_close_iter: int = 2,
+    auto_roi: bool = False,
     debug: bool = False
 ) -> np.ndarray:
     img = cv2.imread(img_path)
+    if auto_roi:
+        roi = detect_subtitle_roi(img)
+        if roi:
+            x, y, w, h = roi
+            img = img[y:y + h, x:x + w]
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
 
     # ---- 1) 白色字幕遮罩 --------------------------------------------------
@@ -82,8 +149,9 @@ def preprocess2(
     mask = cv2.bitwise_or(mask_white, mask_blue)
 
     # ---- 4) 形態學閉運算：補筆畫破洞 -------------------------------------
-    kernel = np.ones((3, 3), np.uint8)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
+    k = max(1, int(morph_kernel))
+    kernel = np.ones((k, k), np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=int(morph_close_iter))
 
     # ---- 5) 去除超小雜點 ---------------------------------------------------
     num, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -116,18 +184,31 @@ def preprocess2(
     return processed
 
 
-def preprocess3(img_path: str, debug: bool = False) -> np.ndarray:
+def preprocess3(
+    img_path: str,
+    auto_roi: bool = False,
+    clahe_clip: float = 3.0,
+    clahe_grid: int = 8,
+    morph_close_iter: int = 2,
+    morph_dilate_iter: int = 1,
+    debug: bool = False,
+) -> np.ndarray:
     """
     適用：白字/亮色字（含藍/橘）＋暗背景＋陰影的遊戲文字。
     回傳：黑字白底二值圖（Tesseract 友善）。
     """
     img = cv2.imread(img_path)
+    if auto_roi:
+        roi = detect_subtitle_roi(img)
+        if roi:
+            x, y, w, h = roi
+            img = img[y:y + h, x:x + w]
     h, w = img.shape[:2]
 
     # 1) L 通道 + CLAHE，做亮度規一化
     lab  = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
     L    = lab[:, :, 0]
-    clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+    clahe = cv2.createCLAHE(clipLimit=float(clahe_clip), tileGridSize=(int(clahe_grid), int(clahe_grid)))
     Lc   = clahe.apply(L)
 
     # 2) White Top-hat 擷取「亮小物體」（文字筆畫），做成 text-likeliness
@@ -146,8 +227,8 @@ def preprocess3(img_path: str, debug: bool = False) -> np.ndarray:
 
     # 4) 合併 + 清理
     mask = cv2.bitwise_or(mask_white, mask_color)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3,3), np.uint8), iterations=2)
-    mask = cv2.dilate(mask, np.ones((2,2), np.uint8), iterations=1)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3,3), np.uint8), iterations=int(morph_close_iter))
+    mask = cv2.dilate(mask, np.ones((2,2), np.uint8), iterations=int(morph_dilate_iter))
 
     # 5) 去小雜點（面積自適應）
     num, labimg, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
@@ -175,13 +256,16 @@ def preprocess3(img_path: str, debug: bool = False) -> np.ndarray:
     return bin_img
 
 # ----------- OCR --------------------------------------------------------
-def ocr_image(img: np.ndarray,
-            psm: int = 6) -> str:
+def ocr_image(
+            img: np.ndarray,
+            psm: int = 6,
+            oem: int = 3,
+            lang: str = "eng") -> str:
     """
     用 Tesseract 做 OCR，預設把整塊影像視為段落 (psm=6)。
     若版面很零散可改 11 (sparse text)。
     """
-    cfg = f'--oem 3 --psm {psm} -l eng -c preserve_interword_spaces=1'
+    cfg = f'--oem {oem} --psm {psm} -l {lang} -c preserve_interword_spaces=1'
     raw = pytesseract.image_to_string(img, config=cfg)
     return merge_lines(raw)
 
