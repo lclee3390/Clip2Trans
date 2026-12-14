@@ -263,12 +263,11 @@ class MainWindow(QWidget):
         self._presets_path = Path.cwd() / "ocr_presets.json"
         default_preprocess_key = next(iter(self._preprocess_fns.keys()))
         self._presets = self._load_presets(default_preprocess_key)
-        self._debug_timer = QTimer(self)
-        self._debug_timer.setSingleShot(True)
-        self._debug_timer.timeout.connect(self._run_debug_reocr)
+        self._update_pending = False
+        self._revision = 0
         self._preview_timer = QTimer(self)
         self._preview_timer.setSingleShot(True)
-        self._preview_timer.timeout.connect(self._run_preview_update)
+        self._preview_timer.timeout.connect(self._dispatch_update)
         self._preview_thread = None
         self._preview_worker = None
 
@@ -603,24 +602,31 @@ class MainWindow(QWidget):
         self._save_presets()
 
     def _on_params_changed(self):
-        if self.chk_debug.isChecked():
-            self._debug_timer.start(250)
-        else:
-            self._preview_timer.start(250)
+        self._revision += 1
+        self._preview_timer.start(250)
 
     def _on_debug_toggled(self, enabled: bool):
-        self._preview_timer.stop()
-        self._debug_timer.stop()
         if enabled:
             self.chk_processed_preview.setChecked(True)
-            self._debug_timer.start(0)
-        else:
-            self._preview_timer.start(0)
+        self._revision += 1
+        self._preview_timer.start(0)
 
-    def _run_debug_reocr(self):
-        if self._closing or self._busy or not self._last_capture_path:
+    def _dispatch_update(self):
+        if self._closing or not self._last_capture_path:
             return
-        self.reocr(force_only_ocr=True)
+        self._update_pending = self._busy or self._preview_thread is not None
+        if self._update_pending:
+            return
+        if self.chk_debug.isChecked():
+            self.reocr(force_only_ocr=True)
+        else:
+            self._run_preview_update()
+
+    def _resume_updates(self):
+        if self._closing:
+            self.close()
+        elif self._update_pending and not self._preview_timer.isActive():
+            self._dispatch_update()
 
     def _run_preview_update(self):
         if self._closing or self._busy or not self._last_capture_path:
@@ -640,6 +646,7 @@ class MainWindow(QWidget):
     def _start_preview_worker(self, preprocess_fn, img_path: Path, preprocess_params: dict, roi_params: dict, auto_roi_enabled: bool):
         if self._preview_thread is not None:
             return
+        self._preview_revision = self._revision
         self._preview_thread = QThread()
         self._preview_worker = PreprocessPreviewWorker(
             preprocess_fn=preprocess_fn,
@@ -651,19 +658,26 @@ class MainWindow(QWidget):
         )
         self._preview_worker.moveToThread(self._preview_thread)
         self._preview_thread.started.connect(self._preview_worker.run)
-        self._preview_worker.preview.connect(self._set_processed_preview)
+        self._preview_worker.preview.connect(self._accept_preview)
         self._preview_worker.finished.connect(self._preview_thread.quit)
         self._preview_worker.finished.connect(self._preview_worker.deleteLater)
         self._preview_thread.finished.connect(self._preview_thread.deleteLater)
         self._preview_thread.finished.connect(self._clear_preview_thread)
-        self._preview_worker.error.connect(lambda msg: self.txt_trans.setPlainText(f"[預覽失敗] {msg}"))
+        self._preview_worker.error.connect(self._preview_failed)
         self._preview_thread.start()
+
+    def _accept_preview(self, image, roi):
+        if self._preview_revision == self._revision:
+            self._set_processed_preview(image, roi)
+
+    def _preview_failed(self, msg):
+        if self._preview_revision == self._revision:
+            self.txt_trans.setPlainText(f"[預覽失敗] {msg}")
 
     def _clear_preview_thread(self):
         self._preview_thread = None
         self._preview_worker = None
-        if self._closing:
-            self.close()
+        self._resume_updates()
 
     def _get_current_preprocess_fn(self):
         key = self.cbo_preprocess.currentData() or self.cbo_preprocess.currentText()
@@ -866,6 +880,10 @@ class MainWindow(QWidget):
         self.chk_only_ocr.setEnabled(not busy)
 
     def _start_worker(self, img_path: Path = None, ocr_text: str = None, *, force_only_ocr=False):
+        if img_path is not None:
+            self._revision += 1
+            self._update_pending = False
+            self._preview_timer.stop()
         engine_key = self.cbo_engine.currentData()
         preprocess_fn = self._get_current_preprocess_fn()
         params = self._collect_preprocess_params()
@@ -935,8 +953,7 @@ class MainWindow(QWidget):
         self.lbl_loading.setText("處理中，請稍候...")
         self.lbl_loading.hide()
         self._set_busy(False)
-        if self._closing:
-            self.close()
+        self._resume_updates()
 
     def apply_theme(self, mode: str):
         app = QApplication.instance()
@@ -981,7 +998,6 @@ class MainWindow(QWidget):
 
     def closeEvent(self, event):
         self._closing = True
-        self._debug_timer.stop()
         self._preview_timer.stop()
         if self._worker_thread is not None or self._preview_thread is not None:
             event.ignore()

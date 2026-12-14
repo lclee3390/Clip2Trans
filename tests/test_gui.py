@@ -75,3 +75,20 @@ class WindowTests(unittest.TestCase):
             w.btn_reocr.click()
             self.wait_until(lambda: not w._busy)
             translate.assert_called_once()
+
+    def test_latest_preview_wins(self):
+        w = self.win
+        values = []
+
+        def record(path, val_min):
+            values.append(val_min)
+            return ocr.preprocess(path, val_min=val_min)
+
+        w._preprocess_fns["standard"] = record
+        w._run_preview_update()
+        for value in (140, 180):
+            w.spin_val_min.setValue(value)
+            w._preview_timer.stop()
+            w._dispatch_update()
+        self.wait_until(lambda: w._preview_thread is None)
+        self.assertEqual(values, [120, 180])
