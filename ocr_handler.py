@@ -92,6 +92,42 @@ def _read_region(img_path, roi, auto_roi):
     return img[y:y + h, x:x + w]
 
 
+def _suppress_book_icons(mask, hsv):
+    """Remove paired bright pages with a shaded central fold before OCR."""
+    # Use a stable threshold here even when the OCR mask merges the pages.
+    paper = cv2.inRange(hsv, (0, 0, 160), (180, 70, 255))
+    stats = cv2.connectedComponentsWithStats(paper, connectivity=8)[2][1:]
+    widths, heights, areas = stats[:, 2:].T
+    plausible = ((heights >= 14) & (widths >= .30 * heights)
+                 & (widths <= .55 * heights)
+                 & (areas >= .66 * widths * heights) & (areas < .96 * widths * heights))
+    pages = sorted(stats[plausible, :4].tolist())
+    for i, (x, y, w, h) in enumerate(pages):
+        for j in range(i + 1, len(pages)):
+            rx, ry, rw, rh = pages[j]
+            gap = rx - (x + w)
+            if gap > .28 * h:
+                break
+            if gap < .05 * h or not (.7 * w <= rw <= 1.3 * w and .8 * h <= rh <= 1.2 * h):
+                continue
+            top, bottom = min(y, ry), max(y + h, ry + rh)
+            right = rx + rw
+            if abs(y - ry) > .22 * h or abs(y + h - ry - rh) > .15 * h:
+                continue
+            # A book has a grey spine with gradual shading on BOTH sides.
+            # Two solid letters or a pause symbol have a flat page profile.
+            strip = hsv[top + h // 3:bottom - h // 5, x:right, 2]
+            profile = cv2.resize(strip, (9, 1), interpolation=cv2.INTER_AREA)[0].astype(int)
+            spine = profile[4]
+            if not (85 <= spine < 165 and min(profile[2], profile[6]) > spine + 28
+                    and min(profile[0:2].mean(), profile[7:].mean()) > spine + 50
+                    and spine + 6 < min(profile[3], profile[5])
+                    and max(profile[3], profile[5]) < spine + 65):
+                continue
+            pad = round(.16 * h)
+            mask[max(0, top - pad):bottom + pad, max(0, x - pad):right + pad] = 0
+
+
 def _scale_image(image, scale):
     if scale not in range(5):
         raise ValueError("放大倍率須為自動或 1 至 4 倍")
@@ -136,6 +172,7 @@ def preprocess(
             mask[labels == i] = 0
 
     # ── 4. 翻色：黑字白底 (Tesseract 預設偏好) ────────────────
+    _suppress_book_icons(mask, hsv)
     processed = cv2.bitwise_not(mask)
 
     processed = _scale_image(processed, scale)
@@ -195,6 +232,7 @@ def preprocess2(
     
 
     # ---- 6) 翻色：黑字白底 --------------------------------------------------
+    _suppress_book_icons(mask, hsv)
     processed = cv2.bitwise_not(mask)
 
     processed = _scale_image(processed, scale)
@@ -265,6 +303,7 @@ def preprocess3(
             mask[labimg == i] = 0
 
     # 6) 轉黑字白底 + 放大到近 300DPI
+    _suppress_book_icons(mask, hsv)
     bin_img = _scale_image(cv2.bitwise_not(mask), scale)
 
     if debug:
