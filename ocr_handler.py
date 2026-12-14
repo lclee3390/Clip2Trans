@@ -38,11 +38,11 @@ def detect_subtitle_roi(
     row_energy = np.mean(bw, axis=1)
     start = int(h * search_start_ratio)
     end = int(h * search_end_ratio)
-    if start >= end:
+    if not 0 <= start < end <= h or not row_energy[start:end].any():
         return None
     peak_row = start + int(np.argmax(row_energy[start:end]))
-    band_h = max(40, int(h * band_ratio))
-    y1 = max(0, peak_row - band_h // 2)
+    band_h = min(h, max(40, int(h * band_ratio)))
+    y1 = min(h - band_h, max(0, peak_row - band_h // 2))
     y2 = min(h, y1 + band_h)
     return (0, y1, w, y2 - y1)
 
@@ -64,6 +64,18 @@ def detect_subtitle_roi_path(
     )
 
 
+def _read_region(img_path, roi, auto_roi):
+    img = cv2.imread(img_path)
+    if img is None:
+        raise ValueError(f"無法讀取圖片 {img_path}")
+    if auto_roi and roi is None:
+        roi = detect_subtitle_roi(img)
+    if roi is None:
+        return img
+    x, y, w, h = roi
+    return img[y:y + h, x:x + w]
+
+
 def preprocess(
             img_path: str,
             sat_max: int = 70,        # 允許的最大飽和度 (S)
@@ -72,16 +84,12 @@ def preprocess(
             morph_kernel: int = 3,
             morph_close_iter: int = 2,
             auto_roi: bool = False,
-            debug: bool = False) -> np.ndarray:
+            debug: bool = False,
+            roi=None,) -> np.ndarray:
     """
     只保留「亮且低彩」的像素 (字幕本體)，回傳黑字白底二值圖
     """
-    img = cv2.imread(img_path)
-    if auto_roi:
-        roi = detect_subtitle_roi(img)
-        if roi:
-            x, y, w, h = roi
-            img = img[y:y + h, x:x + w]
+    img = _read_region(img_path, roi, auto_roi)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
 
     # ── 1. 依 V 與 S 做顏色過濾 ─────────────────────────────
@@ -130,14 +138,10 @@ def preprocess2(
     morph_kernel: int = 3,
     morph_close_iter: int = 2,
     auto_roi: bool = False,
-    debug: bool = False
+    debug: bool = False,
+    roi=None,
 ) -> np.ndarray:
-    img = cv2.imread(img_path)
-    if auto_roi:
-        roi = detect_subtitle_roi(img)
-        if roi:
-            x, y, w, h = roi
-            img = img[y:y + h, x:x + w]
+    img = _read_region(img_path, roi, auto_roi)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
 
     # ---- 1) 白色字幕遮罩 --------------------------------------------------
@@ -197,17 +201,13 @@ def preprocess3(
     morph_close_iter: int = 2,
     morph_dilate_iter: int = 1,
     debug: bool = False,
+    roi=None,
 ) -> np.ndarray:
     """
     適用：白字/亮色字（含藍/橘）＋暗背景＋陰影的遊戲文字。
     回傳：黑字白底二值圖（Tesseract 友善）。
     """
-    img = cv2.imread(img_path)
-    if auto_roi:
-        roi = detect_subtitle_roi(img)
-        if roi:
-            x, y, w, h = roi
-            img = img[y:y + h, x:x + w]
+    img = _read_region(img_path, roi, auto_roi)
     h, w = img.shape[:2]
 
     # 1) L 通道 + CLAHE，做亮度規一化

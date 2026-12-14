@@ -18,6 +18,14 @@ from translators import build_registry, translate_text
 
 
 # ------------------ OCR+翻譯 worker ------------------
+def _prepare(fn, path, params, roi):
+    options = dict(params)
+    if options.get("auto_roi") and "roi" in inspect.signature(fn).parameters:
+        options["auto_roi"] = False
+        options["roi"] = roi
+    return fn(str(path), **options)
+
+
 class OcrTranslateWorker(QObject):
     finished = pyqtSignal(str, str)
     error = pyqtSignal(str)
@@ -50,7 +58,7 @@ class OcrTranslateWorker(QObject):
                     roi = None
                     if self.auto_roi_enabled and self.detect_roi_fn:
                         roi = self.detect_roi_fn(str(self.img_path), **self.roi_params)
-                    processed = self.preprocess_fn(str(self.img_path), **self.preprocess_params)
+                    processed = _prepare(self.preprocess_fn, self.img_path, self.preprocess_params, roi)
                     if self._cancelled:
                         self.finished.emit("", "")
                         return
@@ -101,7 +109,7 @@ class PreprocessPreviewWorker(QObject):
             roi = None
             if self.auto_roi_enabled and self.detect_roi_fn:
                 roi = self.detect_roi_fn(str(self.img_path), **self.roi_params)
-            processed = self.preprocess_fn(str(self.img_path), **self.preprocess_params)
+            processed = _prepare(self.preprocess_fn, self.img_path, self.preprocess_params, roi)
             self.preview.emit(processed, roi)
             self.finished.emit()
         except Exception as e:
@@ -804,7 +812,11 @@ class MainWindow(QWidget):
             preprocess_fn = self._get_current_preprocess_fn()
             params = self._collect_preprocess_params()
             preprocess_params = self._filter_preprocess_params(preprocess_fn, params)
-            processed = preprocess_fn(str(img_path), **preprocess_params)
+            roi = None
+            if params["auto_roi"] and self._detect_roi_fn:
+                options = self._filter_fn_params(self._detect_roi_fn, self._collect_roi_params())
+                roi = self._detect_roi_fn(str(img_path), **options)
+            processed = _prepare(preprocess_fn, img_path, preprocess_params, roi)
             ocr_params = self._filter_fn_params(self.ocr_fn, self._collect_ocr_params())
             text = self.ocr_fn(processed, **ocr_params)
             return text.strip()
