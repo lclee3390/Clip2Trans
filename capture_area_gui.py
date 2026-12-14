@@ -325,6 +325,9 @@ class MainWindow(QWidget):
         self.spin_roi_end.setRange(0, 100)
         self.spin_roi_end.setValue(95)
 
+        self.spin_padding = QSpinBox()
+        self.spin_padding.setRange(0, 300)
+        self.spin_padding.setSuffix(" px")
         self.spin_roi_band = QSpinBox()
         self.spin_roi_band.setRange(5, 60)
         self.spin_roi_band.setValue(22)
@@ -382,6 +385,7 @@ class MainWindow(QWidget):
         form.addRow("OCR 語言", self.txt_lang)
         form.addRow("ROI 起始(%)", self.spin_roi_start)
         form.addRow("ROI 結束(%)", self.spin_roi_end)
+        form.addRow("ROI 上下留白", self.spin_padding)
         form.addRow("ROI 高度(%)", self.spin_roi_band)
         form.addRow("CLAHE Clip", self.spin_clahe_clip)
         form.addRow("CLAHE Grid", self.spin_clahe_grid)
@@ -414,7 +418,7 @@ class MainWindow(QWidget):
         self._load_controls(preset)
         self.cbo_preprocess.currentIndexChanged.connect(self._mode_changed)
         for field in (*self._mode_fields.values(), self.spin_psm, self.spin_oem,
-                      self.spin_roi_start, self.spin_roi_end, self.spin_roi_band):
+                      self.spin_roi_start, self.spin_roi_end, self.spin_roi_band, self.spin_padding):
             field.valueChanged.connect(self._on_params_changed)
         self.txt_lang.textChanged.connect(self._on_params_changed)
         self.chk_auto_roi.stateChanged.connect(self._on_params_changed)
@@ -462,6 +466,7 @@ class MainWindow(QWidget):
         self.txt_lang.setText(str(preset.get("lang", "eng")))
         self.spin_roi_start.setValue(int(preset.get("roi_start", 35)))
         self.spin_roi_end.setValue(int(preset.get("roi_end", 95)))
+        self.spin_padding.setValue(preset.get("padding", 0))
         self.spin_roi_band.setValue(int(preset.get("roi_band", 22)))
 
     def _save_preset_dialog(self):
@@ -578,6 +583,7 @@ class MainWindow(QWidget):
             "lang": self.txt_lang.text().strip() or "eng",
             "roi_start": int(self.spin_roi_start.value()),
             "roi_end": int(self.spin_roi_end.value()),
+            "padding": self.spin_padding.value(),
             "roi_band": int(self.spin_roi_band.value()),
         })
         return params
@@ -594,6 +600,7 @@ class MainWindow(QWidget):
         return {
             "search_start_ratio": float(self.spin_roi_start.value()) / 100.0,
             "search_end_ratio": float(self.spin_roi_end.value()) / 100.0,
+            "padding": self.spin_padding.value(),
             "band_ratio": float(self.spin_roi_band.value()) / 100.0,
         }
 

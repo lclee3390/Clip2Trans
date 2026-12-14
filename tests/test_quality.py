@@ -28,3 +28,20 @@ class QualityTests(unittest.TestCase):
         rows = ["4\t90\tlayout", "5\t-1\tbad", "5\tNaN\tbad", "5\t88\t "]
         self.assertIsNone(ocr._word_confidence([header, *rows]))
         self.assertEqual(ocr._word_confidence([header, *rows, '5\t80.5\t"hi', "5\t0\tok"]), 40.25)
+
+    def test_no_crop_on_noise_or_rule(self):
+        img = np.zeros((300, 500, 3), np.uint8)
+        img[220:224] = 255
+        img[150, 30] = 255
+        self.assertIsNone(ocr.detect_subtitle_roi(img))
+        noise = np.random.default_rng(4).integers(0, 256, img.shape, np.uint8)
+        self.assertIsNone(ocr.detect_subtitle_roi(noise))
+
+    def test_subtitle_padding_clamped(self):
+        img = np.zeros((300, 500, 3), np.uint8)
+        cv2.putText(img, "Hello world", (60, 210), cv2.FONT_HERSHEY_SIMPLEX, 1, (255,)*3, 2)
+        x, y, width, height = ocr.detect_subtitle_roi(img)
+        self.assertLessEqual(y, 186)
+        self.assertGreaterEqual(y + height, 211)
+        self.assertEqual(ocr.detect_subtitle_roi(img, padding=9), (x, y-9, width, height+18))
+        self.assertEqual(ocr.detect_subtitle_roi(img, padding=300), (0, 0, 500, 300))

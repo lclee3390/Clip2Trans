@@ -29,7 +29,7 @@ def load_presets(path, modes):
             "sat_max", "val_min", "min_area", "blue_h_low", "blue_h_high",
             "blue_s_min", "blue_v_min", "morph_kernel", "morph_close_iter",
             "morph_dilate_iter", "clahe_grid", "psm", "oem", "roi_start",
-            "roi_end", "roi_band",
+            "roi_end", "roi_band", "padding",
         ):
             value = raw.get(key)
             if type(value) is int and 0 <= value <= 2000:

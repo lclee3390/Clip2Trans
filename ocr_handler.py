@@ -21,7 +21,8 @@ def detect_subtitle_roi(
     search_start_ratio: float = 0.35,
     search_end_ratio: float = 0.95,
     band_ratio: float = 0.22,
-) -> tuple:
+    padding: int = 0,
+) -> tuple | None:
     h, w = img.shape[:2]
     if h < 60 or w < 60:
         return None
@@ -31,20 +32,32 @@ def detect_subtitle_roi(
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, max(3, k // 2)))
     blackhat = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel)
     tophat = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kernel)
-    combined = cv2.addWeighted(blackhat, 1.0, tophat, 1.0, 0)
+    # Keep light and dark strokes separate. Adding both fills letter gaps.
+    def stroke_scores(channel):
+        _, mask = cv2.threshold(channel[start:end], 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+        edges = np.count_nonzero(mask[:, 1:] != mask[:, :-1], axis=1)
+        return np.where((edges >= 6) & (mask.mean(1) < 215), edges, 0)
 
-    _, bw = cv2.threshold(combined, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    bw = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8), iterations=2)
-
-    row_energy = np.mean(bw, axis=1)
-    start = int(h * search_start_ratio)
-    end = int(h * search_end_ratio)
-    if not 0 <= start < end <= h or not row_energy[start:end].any():
+    start, end = int(h * search_start_ratio), int(h * search_end_ratio)
+    if not 0 <= start < end <= h:
         return None
-    peak_row = start + int(np.argmax(row_energy[start:end]))
     band_h = min(h, max(40, int(h * band_ratio)))
-    y1 = min(h - band_h, max(0, peak_row - band_h // 2))
-    y2 = min(h, y1 + band_h)
+    # Count stroke edges instead of bright pixels so bars do not win.
+    scores = np.maximum(stroke_scores(tophat), stroke_scores(blackhat))
+    span = min(band_h, len(scores))
+    sums = np.convolve(scores, np.ones(span), "valid")
+    best = int(sums.argmax())
+    window = scores[best:best + span]
+    outside = np.concatenate((scores[:best], scores[best + span:]))
+    baseline = outside.mean() if outside.size else 0
+    if window.mean() < max(1.0, 1.6 * baseline) or np.count_nonzero(window) < 5:
+        return None
+    active = np.flatnonzero(window >= .35 * window.max())
+    center = start + best + int((active[0] + active[-1]) // 2)
+    top = min(h - band_h, max(0, center - band_h // 2))
+    padding = max(0, int(padding))
+    y1, y2 = max(0, top - padding), min(h, top + band_h + padding)
     return (0, y1, w, y2 - y1)
 
 
@@ -53,7 +66,8 @@ def detect_subtitle_roi_path(
     search_start_ratio: float = 0.35,
     search_end_ratio: float = 0.95,
     band_ratio: float = 0.22,
-) -> tuple:
+    padding: int = 0,
+) -> tuple | None:
     img = cv2.imread(img_path)
     if img is None:
         return None
@@ -62,6 +76,7 @@ def detect_subtitle_roi_path(
         search_start_ratio=search_start_ratio,
         search_end_ratio=search_end_ratio,
         band_ratio=band_ratio,
+        padding=padding,
     )
 
 
