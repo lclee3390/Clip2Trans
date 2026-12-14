@@ -461,11 +461,12 @@ def ocr_image(img, psm=6, oem=3, lang="eng", with_confidence=False):
 
 def merge_lines(text: str) -> str:
     """把 Tesseract 的逐行輸出合併成流暢段落"""
-    # 1. 去掉前後空白 & 空行
+    # Tesseract sometimes joins a sentence directly to the next opening quote.
+    text = re.sub(r'(?<=[a-zA-Z][.!?])(?=“[A-Za-z])', ' ', text)
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
 
     merged = []
-    sentence_end = re.compile(r'[.!?…"\':;]$')   # 句尾標點
+    sentence_end = re.compile(r"""(?:[.!?…:;。！？][”’"'」』）)]*|["']|—”)$""")
     for line in lines:
         if not merged:
             merged.append(line)
