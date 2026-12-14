@@ -25,3 +25,10 @@ class RegionTests(unittest.TestCase):
                     self.assertTrue(np.array_equal(result, fn(path, roi=region)))
                     if region:
                         self.assertIn(result.shape[0], (roi[3], 2 * roi[3]))
+
+    def test_default_crop_protects_dialogue_above_search_range(self):
+        img = np.zeros((400, 600, 3), np.uint8)
+        for y in (50, 100, 310):
+            ocr.cv2.putText(img, "Read every line", (20, y), 0, 1, (220,)*3, 2)
+        self.assertIsNone(ocr.detect_subtitle_roi(img))
+        self.assertIsNotNone(ocr.detect_subtitle_roi(img, .60, .95))

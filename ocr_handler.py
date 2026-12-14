@@ -16,6 +16,25 @@ if not which("tesseract") and _default_tesseract.is_file():
 
 
 # ----------- 影像預處理 -------------------------------------------------
+def _cuts_dialogue(img, top, bottom):
+    """Look for aligned character components outside the proposed band."""
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    ink = (cv2.inRange(hsv, (0, 0, 180), (180, 35, 255))
+           | cv2.inRange(hsv, (9, 210, 170), (17, 255, 255))
+           | cv2.inRange(hsv, (100, 55, 98), (115, 150, 255)))
+    stats = cv2.connectedComponentsWithStats(ink)[2][1:]
+    _, y, width, height, area = stats.T
+    glyphs = ((height >= 8) & (height <= max(50, len(img) // 10))
+              & (width >= 2) & (width < 2 * height) & (area > .08 * width * height))
+    outside = glyphs & ((y < top) | (y + height > bottom))
+    if not outside.any():
+        return False
+    # Several letters ending on the same baseline are stronger evidence
+    # of lost dialogue than the isolated highlights of a busy background.
+    ends = np.bincount((y + height)[outside], minlength=len(img) + 1)
+    return np.convolve(ends, np.ones(5), "valid").max() >= 6
+
+
 def detect_subtitle_roi(
     img: np.ndarray,
     search_start_ratio: float = 0.35,
@@ -58,6 +77,9 @@ def detect_subtitle_roi(
     top = min(h - band_h, max(0, center - band_h // 2))
     padding = max(0, int(padding))
     y1, y2 = max(0, top - padding), min(h, top + band_h + padding)
+    # Respect a manually restricted search range, including top-only crops.
+    if (search_start_ratio, search_end_ratio) == (0.35, 0.95) and _cuts_dialogue(img, y1, y2):
+        return None
     return (0, y1, w, y2 - y1)
 
 
