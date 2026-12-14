@@ -190,14 +190,14 @@ def _scale_image(image, scale):
     return cv2.resize(image, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
 
 
-def _filter_components(mask, min_area, core=None):
+def _filter_components(mask, min_area, core=None, core_fraction=0):
     """Filter by connected stroke area, optionally requiring strong seed pixels."""
     count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     keep = stats[:, cv2.CC_STAT_AREA] >= min_area
     keep[0] = False
     if core is not None:
         support = np.bincount(labels[core > 0], minlength=count)
-        keep &= support >= 2
+        keep &= support >= np.maximum(2, stats[:, cv2.CC_STAT_AREA] * core_fraction)
     return keep[labels].astype(np.uint8) * 255
 
 
@@ -245,6 +245,28 @@ def preprocess(
 
     return processed
 
+def _choice_text(hsv):
+    """Recover saturated orange options and red selection labels, not brown scenery."""
+    orange = cv2.inRange(hsv, (9, 210, 125), (17, 255, 255))
+    core = cv2.inRange(hsv, (11, 225, 195), (16, 255, 255))
+    if cv2.countNonZero(core) < 40:
+        return np.zeros_like(core)
+    red = cv2.inRange(hsv, (0, 225, 180), (3, 255, 255))
+    return _filter_components(orange | red, 4, core | red)
+
+
+def _highlight_strokes(hsv, blue, seed_value=98):
+    # Dim text has a flat ink colour inside each stroke. Require a locally
+    # uniform core to avoid promoting similarly coloured background texture.
+    kernel = np.ones((2, 2), np.uint8)
+    spread = cv2.morphologyEx(hsv, cv2.MORPH_GRADIENT, kernel)
+    flat = cv2.inRange(spread, (0, 0, 0), (0, 0, 0))
+    bright = cv2.inRange(hsv, (0, 0, 145), (180, 255, 255))
+    ink = cv2.inRange(hsv, (0, 0, seed_value), (180, 255, 255))
+    core = (flat & cv2.erode(blue, kernel) & ink) | bright
+    return _filter_components(blue, 4, core, core_fraction=.25)
+
+
 def preprocess2(
     img_path: str,
     sat_max_white: int = 70,      # 白字容許最大飽和度
@@ -275,7 +297,8 @@ def preprocess2(
     mask_blue  = cv2.inRange(hsv, lower_blue, upper_blue)
 
     # ---- 3) 兩遮罩 OR 合併 -------------------------------------------------
-    mask = cv2.bitwise_or(mask_white, mask_blue)
+    seeded_blue = _highlight_strokes(hsv, mask_blue, min(98, blue_v_min + 8))
+    mask = mask_white | seeded_blue | _choice_text(hsv)
 
     # ---- 4) 形態學閉運算：補筆畫破洞 -------------------------------------
     k = max(1, int(morph_kernel))
@@ -346,6 +369,10 @@ def preprocess3(
     mask_orange = cv2.inRange(hsv, (5,  80, 120), (25,  255, 255))         # 橘系亮字
     mask_color  = cv2.bitwise_or(mask_blue, mask_orange)
     mask_color  = cv2.bitwise_and(mask_color, th_otsu)                     # 只留像文字的部分
+
+    # The dark blue key words can fall below the luminance threshold.
+    blue = cv2.inRange(hsv, (100, 105, 80), (115, 155, 150))
+    mask_color |= _highlight_strokes(hsv, blue) | _choice_text(hsv)
 
     # 4) 合併 + 清理
     mask = cv2.bitwise_or(mask_white, mask_color)

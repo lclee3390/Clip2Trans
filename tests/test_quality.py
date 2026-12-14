@@ -57,3 +57,17 @@ class QualityTests(unittest.TestCase):
                 self.assertEqual(result[66, 101], 0)
                 self.assertEqual(result[82, 112], 0)
                 self.assertEqual(result[80, 125], 255)
+
+    def test_coloured_choices_and_dark_keywords(self):
+        frame = np.zeros((100, 350, 3), np.uint8)
+        frame[20:40, 20:26] = (0, 0, 255)
+        frame[20:40, 65:75] = (13, 109, 218)
+        frame[20:40, 140:145] = (109, 81, 54)
+        frame[20:40, 145:147] = (94, 70, 47)
+        frame[20:40, 260:270] = (94, 70, 47)
+        with patch.object(ocr, "_read_region", return_value=frame):
+            for fn in (ocr.preprocess2, ocr.preprocess3):
+                result = fn("choices", scale=1)
+                for x in (22, 70, 142, 145):
+                    self.assertEqual(result[30, x], 0)
+                self.assertEqual(result[30, 265], 255)
