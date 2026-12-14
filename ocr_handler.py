@@ -76,6 +76,17 @@ def _read_region(img_path, roi, auto_roi):
     return img[y:y + h, x:x + w]
 
 
+def _scale_image(image, scale):
+    if scale not in range(5):
+        raise ValueError("放大倍率須為自動或 1 至 4 倍")
+    factor = scale or (2 if max(image.shape) < 1500 else 1)
+    if factor == 1:
+        return image
+    if image.size * factor ** 2 > 64_000_000:
+        raise ValueError("放大後圖片過大，請降低倍率或縮小擷取範圍")
+    return cv2.resize(image, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
+
+
 def preprocess(
             img_path: str,
             sat_max: int = 70,        # 允許的最大飽和度 (S)
@@ -85,7 +96,7 @@ def preprocess(
             morph_close_iter: int = 2,
             auto_roi: bool = False,
             debug: bool = False,
-            roi=None,) -> np.ndarray:
+            roi=None, scale: int = 0) -> np.ndarray:
     """
     只保留「亮且低彩」的像素 (字幕本體)，回傳黑字白底二值圖
     """
@@ -111,11 +122,7 @@ def preprocess(
     # ── 4. 翻色：黑字白底 (Tesseract 預設偏好) ────────────────
     processed = cv2.bitwise_not(mask)
 
-    # ── 5. 必要時放大到約 300 DPI，字體越大辨識越好 ───────
-    h, w = processed.shape
-    if max(h, w) < 1500:
-        processed = cv2.resize(processed, None, fx=2, fy=2,
-                            interpolation=cv2.INTER_CUBIC)
+    processed = _scale_image(processed, scale)
 
     if debug:
         plt.figure(figsize=(10, 6))
@@ -140,6 +147,7 @@ def preprocess2(
     auto_roi: bool = False,
     debug: bool = False,
     roi=None,
+    scale: int = 0,
 ) -> np.ndarray:
     img = _read_region(img_path, roi, auto_roi)
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
@@ -173,10 +181,7 @@ def preprocess2(
     # ---- 6) 翻色：黑字白底 --------------------------------------------------
     processed = cv2.bitwise_not(mask)
 
-    # ---- 7) (可選) 放大 -----------------------------------------------------
-    h, w = processed.shape
-    if max(h, w) < 1500:
-        processed = cv2.resize(processed, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    processed = _scale_image(processed, scale)
 
     if debug:
         # plt.figure(figsize=(10, 6))
@@ -202,6 +207,7 @@ def preprocess3(
     morph_dilate_iter: int = 1,
     debug: bool = False,
     roi=None,
+    scale: int = 0,
 ) -> np.ndarray:
     """
     適用：白字/亮色字（含藍/橘）＋暗背景＋陰影的遊戲文字。
@@ -243,9 +249,7 @@ def preprocess3(
             mask[labimg == i] = 0
 
     # 6) 轉黑字白底 + 放大到近 300DPI
-    bin_img = cv2.bitwise_not(mask)
-    if max(h, w) < 1500:
-        bin_img = cv2.resize(bin_img, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    bin_img = _scale_image(cv2.bitwise_not(mask), scale)
 
     if debug:
         # import matplotlib.pyplot as plt

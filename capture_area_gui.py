@@ -364,6 +364,11 @@ class MainWindow(QWidget):
         for label, field in self._blue_fields.values():
             form.addRow(label, field)
         form.addRow("最小面積", self.spin_min_area)
+        self.spin_scale = QSpinBox()
+        self.spin_scale.setRange(0, 4)
+        self.spin_scale.setSuffix("×")
+        self.spin_scale.setSpecialValueText("自動")
+        form.addRow("放大倍率", self.spin_scale)
         form.addRow("PSM", self.spin_psm)
         form.addRow("OEM", self.spin_oem)
         form.addRow("OCR 語言", self.txt_lang)
@@ -393,7 +398,7 @@ class MainWindow(QWidget):
         self._form = form
         self._mode_fields = {
             key: getattr(self, "spin_" + key) for key in (
-                "sat_max", "val_min", "min_area", "clahe_clip", "clahe_grid",
+                "sat_max", "val_min", "min_area", "scale", "clahe_clip", "clahe_grid",
                 "morph_kernel", "morph_close_iter", "morph_dilate_iter",
             )
         }

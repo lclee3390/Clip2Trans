@@ -34,6 +34,8 @@ def load_presets(path, modes):
             value = raw.get(key)
             if type(value) is int and 0 <= value <= 2000:
                 preset[key] = value
+        if raw.get("scale") in range(5) and type(raw["scale"]) is int:
+            preset["scale"] = raw["scale"]
         clip = raw.get("clahe_clip")
         if type(clip) in (float, int) and 1 <= clip <= 10:
             preset["clahe_clip"] = float(clip)
