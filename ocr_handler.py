@@ -6,8 +6,13 @@ from matplotlib import pyplot as plt
 import re
 
 
-# 若 tesseract 不在 PATH，取消下一行註解自行指定
-# pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+from pathlib import Path
+from shutil import which
+
+_default_tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+if not which("tesseract") and _default_tesseract.is_file():
+    pytesseract.pytesseract.tesseract_cmd = str(_default_tesseract)
+
 
 # ----------- 影像預處理 -------------------------------------------------
 def detect_subtitle_roi(

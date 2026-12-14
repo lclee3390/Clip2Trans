@@ -1,6 +1,4 @@
-python -m venv venv
-venv\Scripts\activate
-
-@REM pip install -r requirements.txt
-@REM pip freeze > requirements.txt
-
+@echo off
+cd /d "%~dp0"
+python -m venv venv || exit /b 1
+"venv\Scripts\python.exe" -m pip install -r requirements.txt
