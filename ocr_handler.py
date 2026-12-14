@@ -109,6 +109,17 @@ def _suppress_advance_arrows(mask, paper, stats):
             mask[y:y+h, x:x+w] = 0
 
 
+def _has_page_fold(value):
+    height = len(value)
+    strip = value[height // 3:height - height // 5]
+    profile = cv2.resize(strip, (9, 1), interpolation=cv2.INTER_AREA)[0].astype(int)
+    # The turning sheet can cover the central seam, leaving shadows to either side.
+    fold = min(profile[3:6])
+    return (85 <= fold <= 200 and min(profile[1], profile[7]) > fold + 30
+            and min(profile[0], profile[8]) > fold + 10
+            and max(profile[3:6]) - fold < 65)
+
+
 def _suppress_game_icons(mask, hsv):
     """Remove advance arrows and paired pages with a shaded fold before OCR."""
     # Use a stable threshold here even when the OCR mask merges the pages.
@@ -116,6 +127,18 @@ def _suppress_game_icons(mask, hsv):
     stats = cv2.connectedComponentsWithStats(paper, connectivity=8)[2][1:]
     _suppress_advance_arrows(mask, paper, stats)
     widths, heights, areas = stats[:, 2:].T
+    # Mid-turn, both leaves form one component. Its lower edge dips in the
+    # middle, while the top is indented or occupied by a narrow turning page.
+    joined = ((heights >= 18) & (widths >= .77 * heights) & (widths <= heights)
+              & (areas > .62 * widths * heights) & (areas < .86 * widths * heights))
+    for x, y, w, h, _ in stats[joined].tolist():
+        tile = paper[y:y+h, x:x+w]
+        grid = cv2.resize(tile, (3, 5), interpolation=cv2.INTER_AREA).astype(int)
+        if (grid[0, 1] < 90 and grid[-1, 1] > max(grid[-1, 0], grid[-1, 2]) + 50
+                and _has_page_fold(hsv[y:y+h, x:x+w, 2])):
+            pad = round(.12 * h)
+            mask[max(0, y-pad):y+h+pad, max(0, x-pad):x+w+pad] = 0
+
     plausible = ((heights >= 14) & (widths >= .30 * heights)
                  & (widths <= .55 * heights)
                  & (areas >= .66 * widths * heights) & (areas < .96 * widths * heights))
@@ -126,21 +149,13 @@ def _suppress_game_icons(mask, hsv):
             gap = rx - (x + w)
             if gap > .28 * h:
                 break
-            if gap < .05 * h or not (.7 * w <= rw <= 1.3 * w and .8 * h <= rh <= 1.2 * h):
+            if gap < .025 * h or not (.7 * w <= rw <= 1.3 * w and .8 * h <= rh <= 1.2 * h):
                 continue
             top, bottom = min(y, ry), max(y + h, ry + rh)
             right = rx + rw
             if abs(y - ry) > .22 * h or abs(y + h - ry - rh) > .15 * h:
                 continue
-            # A book has a grey spine with gradual shading on BOTH sides.
-            # Two solid letters or a pause symbol have a flat page profile.
-            strip = hsv[top + h // 3:bottom - h // 5, x:right, 2]
-            profile = cv2.resize(strip, (9, 1), interpolation=cv2.INTER_AREA)[0].astype(int)
-            spine = profile[4]
-            if not (85 <= spine < 165 and min(profile[2], profile[6]) > spine + 28
-                    and min(profile[0:2].mean(), profile[7:].mean()) > spine + 50
-                    and spine + 6 < min(profile[3], profile[5])
-                    and max(profile[3], profile[5]) < spine + 65):
+            if not _has_page_fold(hsv[top:bottom, x:right, 2]):
                 continue
             pad = round(.16 * h)
             mask[max(0, top - pad):bottom + pad, max(0, x - pad):right + pad] = 0

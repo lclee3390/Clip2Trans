@@ -19,3 +19,18 @@ class GameSymbolTests(unittest.TestCase):
             ocr._suppress_advance_arrows(mask, original, stats)
             self.assertFalse(mask[:, :40].any())
             np.testing.assert_array_equal(mask[:, 40:], original[:, 40:])
+
+    def test_turning_page_and_solid_square(self):
+        # A joined silhouette with a central notch and a shaded fold.
+        paper = np.zeros((80, 140), np.uint8)
+        outline = np.array([(12, 15), (30, 24), (50, 15), (50, 46),
+                            (31, 56), (12, 46)])
+        cv2.fillConvexPoly(paper, outline, 255)
+        paper[15:24, 23:39] = 0
+        paper[15:57, 88:127] = 255
+        hsv = np.zeros((*paper.shape, 3), np.uint8)
+        light = np.minimum(235, 173 + 4 * np.abs(np.arange(140) - 31))
+        hsv[:, :, 2] = np.where(paper, light, 0)
+        ocr._suppress_game_icons(paper, hsv)
+        self.assertFalse(paper[:, :70].any())
+        self.assertTrue(paper[15:57, 88:127].all())
