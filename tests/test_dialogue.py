@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from ocr_handler import _restore_pronoun, merge_lines
+from ocr_handler import _restore_words, merge_lines
 
 
 class DialogueTests(unittest.TestCase):
@@ -29,8 +29,8 @@ class DialogueTests(unittest.TestCase):
         image[:9, 1:4] = image[:9, 7:10] = 0
         image[2:32, 22:26] = image[2:5, 18:30] = 0
         word = dict(text="“T", left=0, top=0, width=30, height=32)
-        self.assertEqual(_restore_pronoun("“T", image, [word]), "“T")
+        self.assertEqual(_restore_words("“T", image, [word]), "“T")
         image[29:32, 18:30] = 0
-        self.assertEqual(_restore_pronoun("“T", image, [word]), "“I")
-        self.assertEqual(_restore_pronoun("“T X", image, [word]), "“T X")
-        self.assertEqual(_restore_pronoun("T", image, [dict(word, text="T")]), "T")
+        self.assertEqual(_restore_words("“T", image, [word]), "“I")
+        self.assertEqual(_restore_words("“T X", image, [word]), "“T X")
+        self.assertEqual(_restore_words("T", image, [dict(word, text="T")]), "T")

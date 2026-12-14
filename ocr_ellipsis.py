@@ -91,25 +91,11 @@ def _has_leading_dots(tile: np.ndarray, quoted: bool) -> bool:
             and max(c.w for c in dots) <= 1.8 * min(c.w for c in dots))
 
 
-def restore_ellipsis(text: str, image: np.ndarray, rows) -> str:
-    """Restore only visually confirmed punctuation before an option or quoted word."""
-    if image is None or image.ndim != 2:
-        return text
-    tokens = list(re.finditer(r"\S+", text))
-    if [m.group() for m in tokens] != [row["text"] for row in rows]:
-        return text
-    edits = []
-    for token, row in zip(tokens, rows):
-        match = _PREFIX.match(token.group())
-        if not match or match[2] == "...":
-            continue
-        if not match[1]:
-            start = text.rfind("\n", 0, token.start()) + 1
-            if text[start:token.start()].strip() not in ("A", "B", "C", "D"):
-                continue
-        x, y, w, h = (int(row[key]) for key in ("left", "top", "width", "height"))
-        if _has_leading_dots(image[y:y+h, x:x+w], bool(match[1])):
-            edits.append((token.start() + len(match[1]), token.start() + match.end()))
-    for start, end in reversed(edits):
-        text = text[:start] + "..." + text[end:]
-    return text
+def restore_ellipsis(word: str, tile: np.ndarray, after_badge: bool) -> str:
+    """Restore only visually confirmed dots at the beginning of a TSV word."""
+    match = _PREFIX.match(word)
+    if not match or match[2] == "..." or not (match[1] or after_badge):
+        return word
+    if _has_leading_dots(tile, bool(match[1])):
+        return match[1] + "..." + word[match.end():]
+    return word

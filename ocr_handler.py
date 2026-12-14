@@ -473,23 +473,35 @@ def _is_serif_i(tile):
             and center[:, w // 2].all())
 
 
-def _restore_pronoun(text, img, rows):
-    # Use OCR coordinates only if the word stream and text align exactly.
+def _restore_words(text, img, rows):
+    """Check alignment once. Apply independent edits at original TSV offsets."""
+    if img.ndim != 2:
+        return text
     tokens = list(re.finditer(r"\S+", text))
     if [m.group() for m in tokens] != [row["text"] for row in rows]:
         return text
+    parts = []
+    cursor = 0
     for token, row in zip(tokens, rows):
-        if token.group() not in ('“T', '"T'):
+        word = token.group()
+        line_start = text.rfind("\n", 0, token.start()) + 1
+        after_badge = text[line_start:token.start()].strip() in ("A", "B", "C", "D")
+        if not (word.startswith(('“', '"', '‘', "'")) or after_badge):
             continue
         x, y, w, h = (int(row[key]) for key in ("left", "top", "width", "height"))
-        if _is_serif_i(img[y:y+h, x:x+w]):
-            text = text[:token.end()-1] + "I" + text[token.end():]
-    return text
+        tile = img[y:y+h, x:x+w]
+        if word in ('“T', '"T', '‘T', "'T") and _is_serif_i(tile):
+            fixed = word[0] + "I"
+        else:
+            fixed = restore_ellipsis(word, tile, after_badge)
+        if fixed != word:
+            parts.extend((text[cursor:token.start()], fixed))
+            cursor = token.end()
+    return "".join(parts) + text[cursor:]
 
 
 def _format_ocr(text, img, rows):
-    text = _restore_pronoun(text, img, rows)
-    text = restore_ellipsis(text, img, rows)
+    text = _restore_words(text, img, rows)
     return merge_lines(restore_choices(text, img))
 
 
