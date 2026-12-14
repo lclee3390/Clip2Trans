@@ -45,3 +45,15 @@ class QualityTests(unittest.TestCase):
         self.assertGreaterEqual(y + height, 211)
         self.assertEqual(ocr.detect_subtitle_roi(img, padding=9), (x, y-9, width, height+18))
         self.assertEqual(ocr.detect_subtitle_roi(img, padding=300), (0, 0, 500, 300))
+
+    def test_game_strokes_and_period_survive_large_frame(self):
+        frame = np.zeros((700, 1200, 3), np.uint8)
+        frame[60:85, 100:103] = 218
+        frame[81:85, 111:115] = 218
+        frame[80, 125] = 218
+        with patch.object(ocr, "_read_region", return_value=frame):
+            for fn in (ocr.preprocess2, ocr.preprocess3):
+                result = fn("subtitle", scale=1)
+                self.assertEqual(result[66, 101], 0)
+                self.assertEqual(result[82, 112], 0)
+                self.assertEqual(result[80, 125], 255)

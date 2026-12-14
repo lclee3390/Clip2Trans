@@ -380,7 +380,7 @@ class MainWindow(QWidget):
         self.spin_morph_kernel.setValue(3)
 
         self.spin_morph_close_iter = QSpinBox()
-        self.spin_morph_close_iter.setRange(1, 6)
+        self.spin_morph_close_iter.setRange(0, 6)
         self.spin_morph_close_iter.setValue(2)
 
         self.spin_morph_dilate_iter = QSpinBox()

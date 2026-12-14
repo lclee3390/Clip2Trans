@@ -190,6 +190,17 @@ def _scale_image(image, scale):
     return cv2.resize(image, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
 
 
+def _filter_components(mask, min_area, core=None):
+    """Filter by connected stroke area, optionally requiring strong seed pixels."""
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    keep = stats[:, cv2.CC_STAT_AREA] >= min_area
+    keep[0] = False
+    if core is not None:
+        support = np.bincount(labels[core > 0], minlength=count)
+        keep &= support >= 2
+    return keep[labels].astype(np.uint8) * 255
+
+
 def preprocess(
             img_path: str,
             sat_max: int = 70,        # 允許的最大飽和度 (S)
@@ -217,10 +228,7 @@ def preprocess(
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=int(morph_close_iter))
 
     # ── 3. 去除極小雜點 (connected-components filter) ───────
-    num, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    for i in range(1, num):                      # 0 是背景
-        if stats[i, cv2.CC_STAT_AREA] < min_area:
-            mask[labels == i] = 0
+    mask = _filter_components(mask, min_area)
 
     # ── 4. 翻色：黑字白底 (Tesseract 預設偏好) ────────────────
     _suppress_game_icons(mask, hsv)
@@ -245,7 +253,7 @@ def preprocess2(
     blue_h_high: int = 130,       # 藍字 H 上界
     blue_s_min: int = 60,         # 藍字最低飽和度
     blue_v_min: int = 90,        # 藍字最低亮度
-    min_area: int = 30,
+    min_area: int = 9,
     morph_kernel: int = 3,
     morph_close_iter: int = 1,
     auto_roi: bool = False,
@@ -275,10 +283,7 @@ def preprocess2(
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=int(morph_close_iter))
 
     # ---- 5) 去除超小雜點 ---------------------------------------------------
-    num, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
-    for i in range(1, num):
-        if stats[i, cv2.CC_STAT_AREA] < min_area:
-            mask[labels == i] = 0
+    mask = _filter_components(mask, min_area)
 
     
 
@@ -308,11 +313,12 @@ def preprocess3(
     auto_roi: bool = False,
     clahe_clip: float = 3.0,
     clahe_grid: int = 8,
-    morph_close_iter: int = 2,
-    morph_dilate_iter: int = 1,
+    morph_close_iter: int = 0,
+    morph_dilate_iter: int = 0,
     debug: bool = False,
     roi=None,
     scale: int = 0,
+    min_area: int = 9,
 ) -> np.ndarray:
     """
     適用：白字/亮色字（含藍/橘）＋暗背景＋陰影的遊戲文字。
@@ -346,12 +352,8 @@ def preprocess3(
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3,3), np.uint8), iterations=int(morph_close_iter))
     mask = cv2.dilate(mask, np.ones((2,2), np.uint8), iterations=int(morph_dilate_iter))
 
-    # 5) 去小雜點（面積自適應）
-    num, labimg, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
-    min_area = max(40, (h*w)//4000)
-    for i in range(1, num):
-        if stats[i, cv2.CC_STAT_AREA] < min_area:
-            mask[labimg == i] = 0
+    # A larger screenshot does not imply larger letters or punctuation.
+    mask = _filter_components(mask, min_area)
 
     # 6) 轉黑字白底 + 放大到近 300DPI
     _suppress_game_icons(mask, hsv)
