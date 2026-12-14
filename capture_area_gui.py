@@ -609,6 +609,8 @@ class MainWindow(QWidget):
             self._preview_timer.start(250)
 
     def _on_debug_toggled(self, enabled: bool):
+        self._preview_timer.stop()
+        self._debug_timer.stop()
         if enabled:
             self.chk_processed_preview.setChecked(True)
             self._debug_timer.start(0)
@@ -618,7 +620,7 @@ class MainWindow(QWidget):
     def _run_debug_reocr(self):
         if self._closing or self._busy or not self._last_capture_path:
             return
-        self.reocr()
+        self.reocr(force_only_ocr=True)
 
     def _run_preview_update(self):
         if self._closing or self._busy or not self._last_capture_path:
@@ -842,14 +844,14 @@ class MainWindow(QWidget):
             if not self._busy:
                 self.lbl_loading.hide()
 
-    def reocr(self):
+    def reocr(self, *, force_only_ocr=False):
         if self._closing or self._busy or not self._last_capture_path:
             return
         self._set_busy(True)
         self.lbl_loading.show()
         QApplication.processEvents()
         try:
-            self._start_worker(img_path=self._last_capture_path)
+            self._start_worker(img_path=self._last_capture_path, force_only_ocr=force_only_ocr)
         finally:
             if not self._busy:
                 self.lbl_loading.hide()
@@ -863,14 +865,14 @@ class MainWindow(QWidget):
         self.btn_reocr.setEnabled((not busy) and self._last_capture_path is not None)
         self.chk_only_ocr.setEnabled(not busy)
 
-    def _start_worker(self, img_path: Path = None, ocr_text: str = None):
+    def _start_worker(self, img_path: Path = None, ocr_text: str = None, *, force_only_ocr=False):
         engine_key = self.cbo_engine.currentData()
         preprocess_fn = self._get_current_preprocess_fn()
         params = self._collect_preprocess_params()
         preprocess_params = self._filter_preprocess_params(preprocess_fn, params)
         ocr_params = self._filter_fn_params(self.ocr_fn, self._collect_ocr_params())
         roi_params = self._filter_fn_params(self._detect_roi_fn, self._collect_roi_params()) if self._detect_roi_fn else {}
-        self._only_ocr_active = self.chk_only_ocr.isChecked()
+        self._only_ocr_active = force_only_ocr or self.chk_only_ocr.isChecked()
         self._worker_thread = QThread()
         self._worker = OcrTranslateWorker(
             preprocess_fn=preprocess_fn,

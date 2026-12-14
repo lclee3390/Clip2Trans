@@ -62,3 +62,16 @@ class WindowTests(unittest.TestCase):
             self.wait_until(lambda: not w._busy)
         self.assertIn("offline", w.txt_trans.toPlainText())
         self.assertIsNone(w._worker_thread)
+
+    def test_debug_never_translates(self):
+        w = self.win
+        w.ocr_fn = lambda img: "hello"
+        with patch.object(gui, "translate_text", return_value="translated") as translate, \
+                patch("builtins.open", unittest.mock.mock_open()):
+            w.chk_debug.setChecked(True)
+            self.wait_until(lambda: w.txt_ocr.toPlainText() == "hello" and not w._busy)
+            translate.assert_not_called()
+            self.assertFalse(w.chk_only_ocr.isChecked())
+            w.btn_reocr.click()
+            self.wait_until(lambda: not w._busy)
+            translate.assert_called_once()
