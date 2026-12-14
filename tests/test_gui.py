@@ -131,3 +131,12 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(w.spin_val_min.value(), 160)
         self.assertEqual(w.spin_roi_start.value(), 35)
         self.assertEqual(w._collect_preset_params()["blue_h_low"], 87)
+
+    def test_language_combo_allows_multiple_languages(self):
+        with patch.object(ocr.pytesseract, "get_languages", return_value=["osd", "eng", "chi_tra"]):
+            self.assertEqual(ocr.installed_languages(), ["chi_tra", "eng"])
+        self.win.cbo_lang.setEditText("eng+chi_tra")
+        self.assertEqual(self.win._collect_ocr_params()["lang"], "eng+chi_tra")
+        self.assertEqual(self.win._collect_preset_params()["lang"], "eng+chi_tra")
+        with patch.object(ocr.pytesseract, "get_languages", side_effect=OSError):
+            self.assertEqual(ocr.installed_languages(), [])

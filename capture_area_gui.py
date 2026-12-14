@@ -5,13 +5,14 @@ from pathlib import Path
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QPushButton, QVBoxLayout,
     QLabel, QTextEdit, QSplitter, QComboBox, QCheckBox, QHBoxLayout, QFrame,
-    QSpinBox, QDoubleSpinBox, QFormLayout, QInputDialog, QLineEdit, QScrollArea
+    QSpinBox, QDoubleSpinBox, QFormLayout, QInputDialog, QScrollArea
 )
 from PyQt5.QtCore import Qt, QTimer, QThread
 from PyQt5.QtGui import QFont, QPainter, QPen, QColor, QPalette, QImage, QPixmap
 
 import keyboard
 
+from ocr_handler import installed_languages
 from ocr_presets import load_presets, save_presets
 from ocr_workers import OcrTranslateWorker, PreprocessPreviewWorker, prepare_image
 from translators import build_registry
@@ -314,7 +315,12 @@ class MainWindow(QWidget):
         self.spin_oem.setRange(0, 3)
         self.spin_oem.setValue(3)
 
-        self.txt_lang = QLineEdit()
+        self.cbo_lang = QComboBox()
+        self.cbo_lang.setEditable(True)
+        self.cbo_lang.setInsertPolicy(QComboBox.NoInsert)
+        self.cbo_lang.addItems(installed_languages())
+        self.cbo_lang.setToolTip("可輸入多個已安裝語言，例如 eng+chi_tra")
+        self.txt_lang = self.cbo_lang.lineEdit()
         self.txt_lang.setPlaceholderText("eng+chi_tra")
 
         self.spin_roi_start = QSpinBox()
@@ -382,7 +388,7 @@ class MainWindow(QWidget):
         form.addRow("放大倍率", self.spin_scale)
         form.addRow("PSM", self.spin_psm)
         form.addRow("OEM", self.spin_oem)
-        form.addRow("OCR 語言", self.txt_lang)
+        form.addRow("OCR 語言", self.cbo_lang)
         form.addRow("ROI 起始(%)", self.spin_roi_start)
         form.addRow("ROI 結束(%)", self.spin_roi_end)
         form.addRow("ROI 上下留白", self.spin_padding)
@@ -463,7 +469,8 @@ class MainWindow(QWidget):
         self.chk_auto_roi.setChecked(bool(preset.get("auto_roi", False)))
         self.spin_psm.setValue(int(preset.get("psm", 6)))
         self.spin_oem.setValue(int(preset.get("oem", 3)))
-        self.txt_lang.setText(str(preset.get("lang", "eng")))
+        default_lang = "eng" if self.cbo_lang.findText("eng") >= 0 else self.cbo_lang.itemText(0)
+        self.cbo_lang.setCurrentText(preset.get("lang") or default_lang or "eng")
         self.spin_roi_start.setValue(int(preset.get("roi_start", 35)))
         self.spin_roi_end.setValue(int(preset.get("roi_end", 95)))
         self.spin_padding.setValue(preset.get("padding", 0))

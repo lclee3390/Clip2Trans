@@ -281,6 +281,13 @@ def preprocess3(
     return bin_img
 
 # ----------- OCR --------------------------------------------------------
+def installed_languages():
+    try:
+        return sorted(set(pytesseract.get_languages()) - {"osd", "equ"})
+    except (OSError, RuntimeError):
+        return []
+
+
 def _word_confidence(lines):
     scores = []
     for row in csv.DictReader(lines, delimiter="\t", quoting=csv.QUOTE_NONE):
