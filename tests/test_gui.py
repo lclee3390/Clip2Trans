@@ -30,7 +30,12 @@ class WindowTests(unittest.TestCase):
         self.addCleanup(cwd.stop)
         self.win = gui.MainWindow({"standard": ocr.preprocess, "subtitle": ocr.preprocess2, "game": ocr.preprocess3}, lambda img: "")
         self.win._last_capture_path = Path("test2.png")
-        self.addCleanup(self.win.close)
+        self.addCleanup(self.close_window)
+
+    def close_window(self):
+        self.win.close()
+        self.wait_until(lambda: self.win._worker_thread is None and self.win._preview_thread is None)
+        self.app.processEvents()
 
     def wait_until(self, condition):
         deadline = time.monotonic() + 5
@@ -180,3 +185,14 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(w.processed_preview.isVisible())
         w.chk_processed_preview.setChecked(False)
         self.assertTrue(w.preview_card.isHidden())
+
+    def test_repeated_thread_shutdown(self):
+        w = self.win
+        w._preprocess_fns["standard"] = lambda path: None
+        w.chk_only_ocr.setChecked(True)
+        for _ in range(20):
+            w._run_preview_update()
+            w.reocr()
+            self.wait_until(lambda: w._preview_thread is None and w._worker_thread is None)
+            self.assertFalse(w._busy)
+        self.wait_until(lambda: not w.findChildren(gui.QThread))

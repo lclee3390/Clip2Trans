@@ -559,7 +559,7 @@ class MainWindow(QWidget):
         if self._preview_thread is not None:
             return
         self._preview_revision = self._revision
-        self._preview_thread = QThread()
+        self._preview_thread = QThread(self)
         self._preview_worker = PreprocessPreviewWorker(
             preprocess_fn=preprocess_fn,
             img_path=img_path,
@@ -571,8 +571,7 @@ class MainWindow(QWidget):
         self._preview_thread.started.connect(self._preview_worker.run)
         self._preview_worker.preview.connect(self._accept_preview)
         self._preview_worker.finished.connect(self._preview_thread.quit)
-        self._preview_worker.finished.connect(self._preview_worker.deleteLater)
-        self._preview_thread.finished.connect(self._preview_thread.deleteLater)
+        self._preview_thread.finished.connect(self._preview_worker.deleteLater)
         self._preview_thread.finished.connect(self._clear_preview_thread)
         self._preview_worker.error.connect(self._preview_failed)
         self._preview_thread.start()
@@ -585,7 +584,19 @@ class MainWindow(QWidget):
         if self._preview_revision == self._revision:
             self.txt_trans.setPlainText(f"[預覽失敗] {msg}")
 
+    @staticmethod
+    def _retire_thread(thread, retry):
+        # finished can arrive while native thread teardown is still running.
+        # Retain Qt ownership and let the GUI process events until the join succeeds.
+        if not thread.wait(0):
+            QTimer.singleShot(5, retry)
+            return False
+        thread.deleteLater()
+        return True
+
     def _clear_preview_thread(self):
+        if not self._retire_thread(self._preview_thread, self._clear_preview_thread):
+            return
         self._preview_thread = None
         self._preview_worker = None
         self._resume_updates()
@@ -795,7 +806,7 @@ class MainWindow(QWidget):
         self._is_retranslation = img_path is None
         roi_params = self._filter_fn_params(self._detect_roi_fn, self._collect_roi_params()) if self._detect_roi_fn else {}
         self._only_ocr_active = force_only_ocr or self.chk_only_ocr.isChecked()
-        self._worker_thread = QThread()
+        self._worker_thread = QThread(self)
         self._worker = OcrTranslateWorker(
             preprocess_fn=preprocess_fn,
             ocr_fn=self.ocr_fn,
@@ -819,7 +830,6 @@ class MainWindow(QWidget):
         self._worker.done.connect(self._worker_thread.quit)
         self._worker_thread.finished.connect(self._worker.deleteLater)
         self._worker_thread.finished.connect(self._finish_worker)
-        self._worker_thread.finished.connect(self._worker_thread.deleteLater)
         self._worker_thread.start()
 
     def cancel_work(self):
@@ -855,6 +865,8 @@ class MainWindow(QWidget):
         self.txt_trans.setPlainText(f"[處理失敗] {msg}")
 
     def _finish_worker(self):
+        if not self._retire_thread(self._worker_thread, self._finish_worker):
+            return
         self._worker = None
         self._worker_thread = None
         self.lbl_loading.setText("處理中，請稍候...")
