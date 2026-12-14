@@ -42,7 +42,7 @@ class WindowTests(unittest.TestCase):
         w = self.win
         def fail(path):
             raise ValueError("bad image")
-        w._start_preview_worker(fail, w._last_capture_path, {}, {}, False)
+        w._start_preview_worker(fail, w._last_capture_path, {}, {})
         self.wait_until(lambda: w._preview_thread is None)
         self.assertIn("bad image", w.txt_trans.toPlainText())
         w._run_preview_update()
@@ -63,7 +63,7 @@ class WindowTests(unittest.TestCase):
     def test_translation_error_releases_worker(self):
         w = self.win
         w.txt_ocr.setPlainText("hello")
-        with patch.object(gui, "translate_text", side_effect=RuntimeError("offline")):
+        with patch("ocr_workers.translate_text", side_effect=RuntimeError("offline")):
             w.retranslate()
             self.wait_until(lambda: not w._busy)
         self.assertIn("offline", w.txt_trans.toPlainText())
@@ -72,7 +72,7 @@ class WindowTests(unittest.TestCase):
     def test_debug_never_translates(self):
         w = self.win
         w.ocr_fn = lambda img: "hello"
-        with patch.object(gui, "translate_text", return_value="translated") as translate, \
+        with patch("ocr_workers.translate_text", return_value="translated") as translate, \
                 patch("builtins.open", unittest.mock.mock_open()):
             w.chk_debug.setChecked(True)
             self.wait_until(lambda: w.txt_ocr.toPlainText() == "hello" and not w._busy)

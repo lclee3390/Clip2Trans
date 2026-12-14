@@ -1,10 +1,10 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 import ocr_handler as ocr
-from capture_area_gui import _prepare
+from ocr_workers import prepare_image
 
 
 class RegionTests(unittest.TestCase):
@@ -18,7 +18,10 @@ class RegionTests(unittest.TestCase):
         with patch.object(ocr, "detect_subtitle_roi", side_effect=AssertionError):
             for fn in (ocr.preprocess, ocr.preprocess2, ocr.preprocess3):
                 for region in (roi, None):
-                    result = _prepare(fn, path, {"auto_roi": True}, region)
+                    detect = Mock(return_value=region)
+                    result, shown = prepare_image(fn, path, {"auto_roi": True}, detect, {"band_ratio": .5})
+                    detect.assert_called_once_with(path, band_ratio=.5)
+                    self.assertEqual(shown, region)
                     self.assertTrue(np.array_equal(result, fn(path, roi=region)))
                     if region:
                         self.assertIn(result.shape[0], (roi[3], 2 * roi[3]))

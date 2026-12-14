@@ -1,5 +1,4 @@
 import inspect
-from ocr_presets import load_presets, save_presets
 import time
 from pathlib import Path
 
@@ -8,116 +7,14 @@ from PyQt5.QtWidgets import (
     QLabel, QTextEdit, QSplitter, QComboBox, QCheckBox, QHBoxLayout, QFrame,
     QSpinBox, QDoubleSpinBox, QFormLayout, QInputDialog, QLineEdit, QScrollArea
 )
-from PyQt5.QtCore import Qt, pyqtSignal, QObject, QThread
+from PyQt5.QtCore import Qt, QTimer, QThread
 from PyQt5.QtGui import QFont, QPainter, QPen, QColor, QPalette, QImage, QPixmap
 
-import keyboard                               
-from PyQt5.QtCore import QTimer 
+import keyboard
 
-from translators import build_registry, translate_text
-
-
-# ------------------ OCR+翻譯 worker ------------------
-def _prepare(fn, path, params, roi):
-    options = dict(params)
-    if options.get("auto_roi") and "roi" in inspect.signature(fn).parameters:
-        options["auto_roi"] = False
-        options["roi"] = roi
-    return fn(str(path), **options)
-
-
-class OcrTranslateWorker(QObject):
-    done = pyqtSignal()
-    finished = pyqtSignal(str, str)
-    error = pyqtSignal(str)
-    preview = pyqtSignal(object, object)
-
-    def __init__(self, preprocess_fn, ocr_fn, engine_key: str, img_path: Path = None, ocr_text: str = None, cache: dict = None, registry: dict = None, preprocess_params: dict = None, ocr_params: dict = None, detect_roi_fn=None, roi_params: dict = None, auto_roi_enabled: bool = False, only_ocr: bool = False):
-        super().__init__()
-        self.preprocess_fn = preprocess_fn
-        self.ocr_fn = ocr_fn
-        self.engine_key = engine_key
-        self.img_path = img_path
-        self.ocr_text = ocr_text
-        self.cache = cache
-        self.registry = registry
-        self.preprocess_params = preprocess_params or {}
-        self.ocr_params = ocr_params or {}
-        self.detect_roi_fn = detect_roi_fn
-        self.roi_params = roi_params or {}
-        self.auto_roi_enabled = auto_roi_enabled
-        self.only_ocr = only_ocr
-        self._cancelled = False
-
-    def cancel(self):
-        self._cancelled = True
-
-    def run(self):
-        try:
-            if self.ocr_text is None:
-                try:
-                    roi = None
-                    if self.auto_roi_enabled and self.detect_roi_fn:
-                        roi = self.detect_roi_fn(str(self.img_path), **self.roi_params)
-                    processed = _prepare(self.preprocess_fn, self.img_path, self.preprocess_params, roi)
-                    if self._cancelled:
-                        return
-                    self.preview.emit(processed, roi)
-                    ocr_text = self.ocr_fn(processed, **self.ocr_params).strip()
-                except Exception as e:
-                    ocr_text = f"[OCR 錯誤] {e}"
-            else:
-                ocr_text = (self.ocr_text or "").strip()
-                roi = None
-
-            if self._cancelled:
-                return
-
-            if not ocr_text.strip() or ocr_text.startswith("[OCR 錯誤]") or self.only_ocr:
-                trans_text = ""
-            else:
-                trans_text = translate_text(
-                    self.engine_key,
-                    ocr_text,
-                    target="zh-TW",
-                    cache=self.cache,
-                    registry=self.registry,
-                )
-            if self._cancelled:
-                return
-            self.finished.emit(ocr_text, trans_text)
-        except Exception as e:
-            self.error.emit(str(e))
-        finally:
-            self.done.emit()
-
-
-# ------------------ 預處理預覽 worker ------------------
-class PreprocessPreviewWorker(QObject):
-    preview = pyqtSignal(object, object)
-    finished = pyqtSignal()
-    error = pyqtSignal(str)
-
-    def __init__(self, preprocess_fn, img_path: Path, preprocess_params: dict, detect_roi_fn=None, roi_params: dict = None, auto_roi_enabled: bool = False):
-        super().__init__()
-        self.preprocess_fn = preprocess_fn
-        self.img_path = img_path
-        self.preprocess_params = preprocess_params or {}
-        self.detect_roi_fn = detect_roi_fn
-        self.roi_params = roi_params or {}
-        self.auto_roi_enabled = auto_roi_enabled
-
-    def run(self):
-        try:
-            roi = None
-            if self.auto_roi_enabled and self.detect_roi_fn:
-                roi = self.detect_roi_fn(str(self.img_path), **self.roi_params)
-            processed = _prepare(self.preprocess_fn, self.img_path, self.preprocess_params, roi)
-            self.preview.emit(processed, roi)
-        except Exception as e:
-            self.error.emit(str(e))
-        finally:
-            self.finished.emit()
+from ocr_presets import load_presets, save_presets
+from ocr_workers import OcrTranslateWorker, PreprocessPreviewWorker, prepare_image
+from translators import build_registry
 
 
 # ------------------ 半透明選取框 ------------------
@@ -339,14 +236,6 @@ class MainWindow(QWidget):
         root.addLayout(top_bar)
         root.addWidget(outer_split, stretch=1)
         root.addWidget(self.lbl_loading)
-
-        # ---- 函式注入 ----
-        self._preprocess_fns = self._normalize_preprocess_fns(preprocess_fns)
-        self._detect_roi_fn = detect_roi_fn
-        self.ocr_fn = ocr_fn
-
-        # ---- 主題＋Gemini ----
-        # self.apply_theme("dark")
 
         # ---- 背景工作 ----
         self._busy = False
@@ -613,10 +502,9 @@ class MainWindow(QWidget):
             img_path=self._last_capture_path,
             preprocess_params=preprocess_params,
             roi_params=roi_params,
-            auto_roi_enabled=bool(params.get("auto_roi")),
         )
 
-    def _start_preview_worker(self, preprocess_fn, img_path: Path, preprocess_params: dict, roi_params: dict, auto_roi_enabled: bool):
+    def _start_preview_worker(self, preprocess_fn, img_path: Path, preprocess_params: dict, roi_params: dict):
         if self._preview_thread is not None:
             return
         self._preview_revision = self._revision
@@ -627,7 +515,6 @@ class MainWindow(QWidget):
             preprocess_params=preprocess_params,
             detect_roi_fn=self._detect_roi_fn,
             roi_params=roi_params,
-            auto_roi_enabled=auto_roi_enabled,
         )
         self._preview_worker.moveToThread(self._preview_thread)
         self._preview_thread.started.connect(self._preview_worker.run)
@@ -800,11 +687,8 @@ class MainWindow(QWidget):
             preprocess_fn = self._get_current_preprocess_fn()
             params = self._collect_preprocess_params()
             preprocess_params = self._filter_preprocess_params(preprocess_fn, params)
-            roi = None
-            if params["auto_roi"] and self._detect_roi_fn:
-                options = self._filter_fn_params(self._detect_roi_fn, self._collect_roi_params())
-                roi = self._detect_roi_fn(str(img_path), **options)
-            processed = _prepare(preprocess_fn, img_path, preprocess_params, roi)
+            options = self._filter_fn_params(self._detect_roi_fn, self._collect_roi_params()) if self._detect_roi_fn else {}
+            processed, _ = prepare_image(preprocess_fn, img_path, preprocess_params, self._detect_roi_fn, options)
             ocr_params = self._filter_fn_params(self.ocr_fn, self._collect_ocr_params())
             text = self.ocr_fn(processed, **ocr_params)
             return text.strip()
@@ -873,7 +757,6 @@ class MainWindow(QWidget):
             ocr_params=ocr_params,
             detect_roi_fn=self._detect_roi_fn,
             roi_params=roi_params,
-            auto_roi_enabled=bool(params.get("auto_roi")),
             only_ocr=self._only_ocr_active,
         )
         self._worker.moveToThread(self._worker_thread)
